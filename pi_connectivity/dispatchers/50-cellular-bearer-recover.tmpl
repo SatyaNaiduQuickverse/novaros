@@ -1,0 +1,59 @@
+#!/bin/bash
+# /etc/NetworkManager/dispatcher.d/50-cellular-bearer-recover
+#
+# Installed by pi_connectivity/lib/install-dispatcher.sh from this
+# template — DO NOT edit the deployed copy by hand. Re-run the installer
+# to update.
+#
+# WHAT THIS DOES
+# Triggered by NetworkManager every time wwan0's state changes. When the
+# interface comes up (or connectivity recheck fires), we verify the
+# cellular data bearer is healthy. If Jio's network left the modem in
+# the default-attach-only state, recover-bearer.sh runs the recovery
+# sequence (mmcli simple-disconnect + simple-connect) to force a real
+# data bearer. On a healthy modem this is a no-op (~50 ms).
+#
+# RATE LIMIT
+# recover-bearer.sh itself triggers a wwan0 down→up cycle, which would
+# trigger this dispatcher again, which would call recover-bearer.sh
+# again... a 60-second cooldown stamp file at /run/ breaks that loop.
+#
+# LOGGING
+# Output goes to /var/log/pi-connectivity-bearer.log (rotated by logrotate
+# if configured; small and append-only otherwise).
+
+INTERFACE="$1"
+ACTION="$2"
+
+# Only react to events on the cellular netdev.
+[ "$INTERFACE" = "wwan0" ] || exit 0
+
+# We care about a few specific transitions. NM also sends pre-up,
+# pre-down, vpn-up, etc.; ignore those.
+case "$ACTION" in
+    up|connectivity-change) ;;
+    *) exit 0 ;;
+esac
+
+# Cooldown — don't re-enter within 60 s. Stamp is in /run so it's
+# cleared on every reboot (no stale state).
+STAMP=/run/cellular-bearer-recover.stamp
+NOW=$(date +%s)
+if [ -r "$STAMP" ]; then
+    LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
+    if [ $((NOW - LAST)) -lt 60 ]; then
+        logger -t pi-connectivity "bearer-recover: skipped on $ACTION ($((NOW-LAST))s since last)"
+        exit 0
+    fi
+fi
+echo "$NOW" > "$STAMP"
+
+# Paths substituted at install time by install-dispatcher.sh.
+RECOVER_SCRIPT="@{RECOVER_SCRIPT}@"
+CARRIER="@{CARRIER}@"
+LOG="/var/log/pi-connectivity-bearer.log"
+
+{
+    printf -- "\n── %s — trigger=%s on %s ──\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$ACTION" "$INTERFACE"
+    "$RECOVER_SCRIPT" "$CARRIER" 2>&1
+} >> "$LOG"

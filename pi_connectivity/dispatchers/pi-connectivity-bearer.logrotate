@@ -1,0 +1,18 @@
+# /etc/logrotate.d/pi-connectivity-bearer
+#
+# Rotate the bearer-recovery log so it doesn't grow without bound when
+# the NM dispatcher keeps firing (e.g. during a long carrier outage
+# where every wwan0 up triggers another recovery attempt).
+#
+# Installed by pi_connectivity/lib/install-dispatcher.sh.
+
+/var/log/pi-connectivity-bearer.log {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su root root
+    create 0644 root root
+}

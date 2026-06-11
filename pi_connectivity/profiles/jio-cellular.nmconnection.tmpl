@@ -1,0 +1,43 @@
+# NetworkManager connection profile template — cellular (GSM) primary uplink.
+#
+# Placeholders @{LIKE_THIS}@ get substituted at install time by
+# lib/apply-profile.sh from the matching carriers/<carrier>.env. Save under
+# /etc/NetworkManager/system-connections/<CONNECTION_ID>.nmconnection with
+# permissions 0600 owned by root:root (the install script handles that).
+#
+# Reference fields for this profile type:
+#   man nm-settings-keyfile        general syntax
+#   man nm-settings-nmcli          field-by-field documentation
+
+[connection]
+id=@{CONNECTION_ID}@
+type=gsm
+autoconnect=@{AUTOCONNECT}@
+# Don't try to use this interface for non-default traffic if it's idle —
+# NetworkManager has a habit of keeping cellular up for "captive portal
+# checks" which costs data. Disable that.
+permissions=
+
+[gsm]
+apn=@{APN}@
+# username= and password= are left empty for carriers that don't authenticate.
+# The install script writes them only if APN_USERNAME / APN_PASSWORD are set.
+
+[ipv4]
+method=auto
+# Default route metric. Higher number = lower priority when multiple
+# routes exist. The value is supplied by the carrier env file; see the
+# comment there for the production-vs-bench rationale. In flight there's
+# only ever one default route (cellular), so the value only matters at
+# the bench.
+route-metric=@{ROUTE_METRIC}@
+# Never use this interface for things it didn't explicitly ask for — keeps
+# things tidy if multiple default routes exist.
+never-default=false
+
+[ipv6]
+# Jio consumer plans don't issue useful IPv6. Saves ~3-5 s of timeout per
+# new connection on dual-stack-aware clients to leave this disabled.
+method=disabled
+
+[proxy]
