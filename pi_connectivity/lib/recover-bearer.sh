@@ -49,6 +49,19 @@ require_bin nmcli
 require_bin curl
 require_bin systemctl
 
+# Single-instance lock. Recovery takes 1-3 minutes and triggers wwan0
+# up events of its own; without this, a dispatcher fire mid-recovery
+# starts a second recovery that fights the first (observed live
+# 2026-06-11: two interleaved recoveries kept resetting each other's
+# freshly-connected modem). Non-blocking — a second caller exits
+# immediately rather than queueing up stale work.
+LOCK_FILE=/run/cellular-bearer-recover.lock
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    log_info "another recovery is already in progress — skipping"
+    exit 0
+fi
+
 ENV_FILE="$ROOT/carriers/$CARRIER.env"
 load_carrier_env "$ENV_FILE"
 
@@ -121,6 +134,22 @@ check_data_path() {
     esac
 }
 
+# Probe with patience. A freshly-(re)activated PDP session takes ~10 s
+# before it passes traffic (measured live on Jio 2026-06-11: probe dead
+# at T+3s, alive at T+10s). Any verification that runs right after an
+# activation MUST use this, not a single check_data_path, or healthy
+# sessions get declared broken and needlessly escalated.
+check_data_path_settled() {
+    local tries="${1:-4}" gap="${2:-10}" i
+    for i in $(seq 1 "$tries"); do
+        if check_data_path; then
+            return 0
+        fi
+        [ "$i" -lt "$tries" ] && sleep "$gap"
+    done
+    return 1
+}
+
 # Log the bearer landscape for diagnostics — no decision is made on
 # this, but it's invaluable in the journal when a recovery does fire.
 log_bearer_state() {
@@ -158,8 +187,8 @@ recover_level_1() {
         log_warn "(L1) NM activation failed"
         return 1
     fi
-    sleep 3
-    check_data_path
+    log_info "(L1) verifying with settle window (up to 40s)"
+    check_data_path_settled 4 10
 }
 
 # L2 — full modem reset. mmcli renumbers the modem after, so we
@@ -187,8 +216,29 @@ recover_level_2() {
         log_warn "(L2) modem did not re-enumerate within 64s"
         return 1
     fi
-    # Give the modem a moment to finish initial attach.
-    sleep 8
+    # Visibility is not readiness: after a reset the modem can show up
+    # in mmcli within seconds while network registration takes much
+    # longer (and sometimes sits at "idle" until nudged). Connecting
+    # before registration=home fails with NetworkTimeout — observed
+    # live 2026-06-11. Nudge registration and wait for home.
+    log_info "(L2) waiting for network registration (up to 60s)"
+    local reg=""
+    mmcli -m "$MODEM_ID" --3gpp-register-home >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        reg=$(mmcli -m "$MODEM_ID" 2>/dev/null \
+                | sed -nE 's/.*registration:[[:space:]]+([^[:space:]]+).*/\1/p' | head -1)
+        if [ "$reg" = "home" ] || [ "$reg" = "roaming" ]; then
+            log_info "(L2) registered ($reg) after $((i*5))s"
+            break
+        fi
+        # Re-nudge if it's sitting idle.
+        [ "$reg" = "idle" ] && mmcli -m "$MODEM_ID" --3gpp-register-home >/dev/null 2>&1 || true
+        sleep 5
+    done
+    if [ "$reg" != "home" ] && [ "$reg" != "roaming" ]; then
+        log_warn "(L2) modem never registered (last state: ${reg:-unknown})"
+        return 1
+    fi
     log_info "(L2) mmcli --simple-connect apn=$APN ip-type=ipv4"
     if ! mmcli -m "$MODEM_ID" --simple-connect="apn=$APN,ip-type=ipv4" 2>&1 \
             | sed 's/^/    /'; then
@@ -202,18 +252,25 @@ recover_level_2() {
     sleep 8
     log_info "(L2) nmcli connection up $CONNECTION_ID"
     if ! nmcli --wait 45 connection up "$CONNECTION_ID" >/dev/null 2>&1; then
-        # Final guard: connection may already be activated by NM's own
-        # auto-bringup of the new bearer — treat that as success.
-        local nm_state
-        nm_state=$(nm_get "$CONNECTION_ID" GENERAL.STATE)
+        # nmcli up can return failure while NM's own state machine is
+        # still mid-activation (state=activating) or already finished
+        # via auto-bringup. Poll the actual state before declaring
+        # failure — observed "activating" → "activated" a few seconds
+        # after nmcli's exit (2026-06-11).
+        local nm_state i
+        for i in 1 2 3 4 5 6; do
+            nm_state=$(nm_get "$CONNECTION_ID" GENERAL.STATE)
+            [ "$nm_state" = "activated" ] && break
+            sleep 5
+        done
         if [ "$nm_state" != "activated" ]; then
-            log_warn "(L2) NM activation failed (state=$nm_state)"
+            log_warn "(L2) NM activation failed (state=${nm_state:-none})"
             return 1
         fi
-        log_info "(L2) NM had already auto-activated — treating as success"
+        log_info "(L2) NM activation completed asynchronously"
     fi
-    sleep 5
-    check_data_path
+    log_info "(L2) verifying with settle window (up to 40s)"
+    check_data_path_settled 4 10
 }
 
 # ── Main flow ──────────────────────────────────────────────────────────
@@ -226,7 +283,19 @@ if check_data_path; then
     exit 0
 fi
 
-log_warn "data path NOT healthy (probe to 1.1.1.1 returned no response)"
+# Don't declare broken off a single probe. On a fresh attach the PDP
+# context can take several seconds to start passing traffic — the NM
+# dispatcher fires the moment wwan0 goes up, which is exactly the
+# window where a healthy session still probes dead. Verified live
+# 2026-06-11: the dispatcher reset a modem that had just come up
+# cleanly because the first probe ran too early.
+log_warn "first probe failed — settle window before declaring broken (up to 40s)"
+if check_data_path_settled 4 10; then
+    log_ok "data path came up during settle window — no recovery needed"
+    exit 0
+fi
+
+log_warn "data path NOT healthy (repeated probes over 40s, all dead)"
 
 # Try L1 first — cheap, ~10s, fixes most cases.
 log_info "── escalation L1: mmcli simple-disconnect + simple-connect ──"

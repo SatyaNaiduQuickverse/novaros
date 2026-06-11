@@ -14,9 +14,13 @@
 # data bearer. On a healthy modem this is a no-op (~50 ms).
 #
 # RATE LIMIT
-# recover-bearer.sh itself triggers a wwan0 down→up cycle, which would
+# recover-bearer.sh itself triggers wwan0 down→up cycles, which would
 # trigger this dispatcher again, which would call recover-bearer.sh
-# again... a 60-second cooldown stamp file at /run/ breaks that loop.
+# again... two defenses break that loop:
+#   1. this cooldown stamp (180 s — recovery itself can take ~3 min,
+#      so anything shorter lets a second fire start mid-recovery)
+#   2. a flock inside recover-bearer.sh (second instance exits
+#      immediately if one is already running)
 #
 # LOGGING
 # Output goes to /var/log/pi-connectivity-bearer.log (rotated by logrotate
@@ -41,7 +45,7 @@ STAMP=/run/cellular-bearer-recover.stamp
 NOW=$(date +%s)
 if [ -r "$STAMP" ]; then
     LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
-    if [ $((NOW - LAST)) -lt 60 ]; then
+    if [ $((NOW - LAST)) -lt 180 ]; then
         logger -t pi-connectivity "bearer-recover: skipped on $ACTION ($((NOW-LAST))s since last)"
         exit 0
     fi
