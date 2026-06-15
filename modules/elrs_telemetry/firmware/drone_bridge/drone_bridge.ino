@@ -10,8 +10,8 @@
 // Wiring (per DRONE_TEAM_ELRS_DOWNLINK_PROMPT.md):
 //   ESP GPIO 16  (UART1 RX, input)   <-- NEW Tx     TX pad
 //   ESP GPIO 17  (UART1 TX, output)  --> NEW Tx     RX pad
-//   ESP GPIO  5  (UART0 RX, input)   <-- Existing Rx TX pad
-//   ESP GPIO  7  (UART0 TX, output)  --> Existing Rx RX pad
+//   ESP GPIO  7  (UART0 RX, input)   <-- Existing Rx TX pad
+//   ESP GPIO  5  (UART0 TX, output)  --> Existing Rx RX pad
 //   ESP GND      --> both modules GND
 //
 // Power: both modules from drone-pi 5V/GND DIRECTLY, NOT from ESP VBUS.
@@ -50,8 +50,29 @@
 // --- Pins / config -------------------------------------------------------
 static const int  PIN_TX_UART_RX = 16;   // UART1: ESP RX  <-  NEW Tx     TX pad
 static const int  PIN_TX_UART_TX = 17;   // UART1: ESP TX  ->  NEW Tx     RX pad
-static const int  PIN_RX_UART_RX =  5;   // UART0: ESP RX  <-  Existing Rx TX pad
-static const int  PIN_RX_UART_TX =  7;   // UART0: ESP TX  ->  Existing Rx RX pad
+// ── RP4TD (Rx) pin assignment — READ THIS BEFORE TOUCHING ANYTHING ──────
+// These two were SWAPPED to 7/5 (from the 5/7 v2 default) to match the
+// drone's physical solder: RP4TD TX pad → ESP GPIO7, RP4TD RX pad → ESP
+// GPIO5. This is the April-2026-proven layout. The ESP↔module link is a
+// CROSSOVER (module TX pad → ESP RX pin).
+//
+// THE FIX FOR "Rx silent / ch2=0" LIVES HERE (ESP-side GPIO mapping).
+// DO NOT change the CRSF-serial pins in EITHER module's hardware-layout
+// WebUI (10.0.0.1):
+//   * Tx module: its hardware-layout CRSF serial pins are correct — leave them.
+//   * Rx (RP4TD): its hardware-layout CRSF serial pins (stock) are correct
+//                 — leave them. Do NOT change the Rx CRSF serial pin there.
+// If the receive side is dead, the thing to adjust is the GPIO pair below,
+// NOT the modules' hardware layout.
+//
+// HOW TO VERIFY these two pins are right (no peer Pi needed): bind the
+// drone Tx and drone Rx to EACH OTHER (same-side loopback), fire an RC
+// counter on ch1 (Tx) and confirm the same counter comes back on ch2 (Rx).
+// ch2 silent → swap these two values. Same-side loopback (drone↔drone or
+// ground↔ground) is the easiest self-contained test.
+// Verified working 2026-06-16: counter echoed ch1→ch2, up_LQ live, bad_sync=0.
+static const int  PIN_RX_UART_RX =  7;   // UART0: ESP RX  <-  Existing Rx TX pad (wired on GPIO7)
+static const int  PIN_RX_UART_TX =  5;   // UART0: ESP TX  ->  Existing Rx RX pad (wired on GPIO5)
 static const long UART_BAUD            = 420000;
 static const long USB_BAUD             = 1000000;     // symbolic; CDC ignores baud
 static const unsigned long STATS_INTERVAL_MS = 2000;
