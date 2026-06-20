@@ -66,6 +66,27 @@ Optional steps **skip gracefully** if the hardware/package isn't present
   power-cycle (hardware quirk, not scriptable).
 - The reboot at the end (or pass `--auto-reboot`).
 
+## Adding Hailo or VTX later
+
+If you install without a Hailo HAT or VTX (skipped, or absent), enable them
+later with one command each — no full re-install:
+
+```bash
+# Hailo NPU / vision added later:
+sudo ./scripts/enable_vision.sh           # install driver only
+sudo ./scripts/enable_vision.sh --start   # install driver AND start vision
+#   (the vision image is already built by 'make build', so this is just the
+#    host driver + the opt-in container)
+
+# Analog VTX wired later:
+sudo ./scripts/enable_vtx.sh              # write boot config, then reboot yourself
+sudo ./scripts/enable_vtx.sh --reboot     # write boot config and reboot now
+#   (VTX needs a reboot for the composite connector to appear)
+```
+
+These are the **same** scripts the installer runs internally, so behaviour is
+identical whether enabled at install time or later. Both are idempotent.
+
 ## Idempotent / re-runnable
 
 Everything is safe to re-run: host prep is grep-guarded, the per-Pi config

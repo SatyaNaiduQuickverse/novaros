@@ -68,28 +68,20 @@ phase "3/9  per-Pi hardware auto-config"
 bash "$HERE/configure_hardware.sh" || warn "hardware config had issues"
 
 # ── 4. VTX boot config (optional) ──────────────────────────────────────────
+# Uses the standalone enable_vtx.sh (same script used to enable VTX later).
+# No --reboot here — the final reboot prompt at the end covers it.
 phase "4/9  analog-VTX boot config"
-CFG=/boot/firmware/config.txt; CMD=/boot/firmware/cmdline.txt
-if [ "$DO_VTX" = 1 ] && [ -f "$CFG" ] && [ -f "$CMD" ]; then
-    changed=0
-    for line in "dtoverlay=vc4-kms-v3d,composite" "enable_tvout=1" "sdtv_mode=2"; do
-        grep -qxF "$line" "$CFG" || { printf '%s\n' "$line" >> "$CFG"; changed=1; }
-    done
-    if ! grep -q 'video=Composite-1' "$CMD"; then
-        sed -i 's#$# video=Composite-1:720x576i@50#' "$CMD"; changed=1
-    fi
-    [ "$changed" = 1 ] && ok "VTX boot config written (active after reboot)" || ok "VTX boot config already present"
-elif [ "$DO_VTX" = 0 ]; then ok "skipped (--no-vtx)"
-else warn "boot config files not found — skipping VTX"; fi
+if [ "$DO_VTX" = 1 ]; then
+    bash "$HERE/enable_vtx.sh" || warn "VTX config step had issues"
+else ok "skipped (--no-vtx)"; fi
 
 # ── 5. Hailo / vision (optional) ───────────────────────────────────────────
+# Uses the standalone enable_vision.sh (same script used to enable vision
+# later). No --start here — vision stays opt-in; the image is still built in
+# phase 8 and can be started with `make up-with-vision`.
 phase "5/9  Hailo NPU / vision"
 if [ "$DO_VISION" = 1 ]; then
-    if apt-get install -y hailo-all >/dev/null 2>&1; then
-        modprobe hailo_pci 2>/dev/null
-        if lsmod | grep -q '^hailo_pci'; then ok "Hailo driver loaded ($(ls /dev/hailo0 2>/dev/null || echo 'no /dev/hailo0 yet'))"
-        else warn "hailo-all installed but hailo_pci not loaded (HAT not present? loads after reboot)"; fi
-    else warn "hailo-all not installable here — skipping vision (no HAT or package unavailable)"; fi
+    bash "$HERE/enable_vision.sh" || warn "vision/Hailo step skipped (no HAT or package unavailable)"
 else ok "skipped (--no-vision)"; fi
 
 # ── 6. cellular uplink (optional) ──────────────────────────────────────────
