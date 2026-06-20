@@ -1,5 +1,10 @@
 # NovaROS deployment to a fresh Raspberry Pi 5
 
+> **Fast path:** for a hands-off install, use the one-line installer —
+> see [docs/ONE_LINE_INSTALL.md](docs/ONE_LINE_INSTALL.md). It automates
+> everything below (host prep, per-Pi hardware auto-detect, build, up).
+> The manual steps here remain the reference / fallback.
+
 Step-by-step bringup for installing this stack on a new Pi. Stops at
 verifiable checkpoints — easy to roll back if any step fails.
 
