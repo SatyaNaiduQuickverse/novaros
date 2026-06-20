@@ -1,0 +1,88 @@
+#!/bin/bash
+# nova — operator CLI for the NovaROS drone stack.
+#
+# A control plane: it routes to existing tools (Makefile, scripts, service
+# HTTP APIs) and changes no runtime behaviour. Verb-noun dispatch (kubectl
+# style). Global flags: --json --quiet --dry-run.
+#
+# Install:  sudo ln -sf "$(pwd)/cli/nova" /usr/local/bin/nova
+# Help:     nova help
+
+set -u
+NOVA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$NOVA_DIR/lib/common.sh"
+. "$NOVA_DIR/lib/registry.sh"
+REPO="$(cd "$NOVA_DIR/.." && pwd)"
+
+VERSION="0.1.0"
+
+usage(){
+  cat >&2 <<EOF
+${C_C}nova${C_N} — operator CLI for the NovaROS drone stack  (v$VERSION)
+
+${C_B}USAGE${C_N}
+  nova [--json] [--quiet] [--dry-run] <command> [args]
+
+${C_B}EVERYDAY${C_N}
+  nova status              container + port overview
+  nova up [--vision]       start the stack        (make up / up-with-vision)
+  nova down                stop the stack         (make down)
+  nova restart [svc]       restart services       (make restart)
+  nova build               build images           (make build)
+  nova logs [svc]          tail logs              (make logs)
+
+  nova doctor [--fix]      deep health check + remedies   ${C_C}(flagship)${C_N}
+
+${C_B}HARDWARE${C_N}      (planned this round)
+  nova hw                  detect + status of every peripheral
+  nova hw config           auto-set per-Pi device paths
+  nova hw enable vision|vtx|cellular
+
+${C_B}RECOVER${C_N}       (planned this round)
+  nova fix mavros|esp|tx|modem|link
+
+${C_B}EXAMPLES${C_N}
+  nova doctor                      # is everything healthy? what to fix?
+  nova doctor --json | jq .        # machine-readable for automation
+  nova up && nova status           # bring up, then verify
+  nova --dry-run fix mavros        # show what a fix would do, change nothing
+
+Run 'nova <command> --help' for command detail.
+EOF
+}
+
+# ── global flags (before the subcommand) ──────────────────────────────────
+while [ $# -gt 0 ]; do case "$1" in
+  --json)    NOVA_JSON=1 ;;
+  --quiet|-q) NOVA_QUIET=1 ;;
+  --dry-run) NOVA_DRYRUN=1 ;;
+  -h|--help|help) usage; exit $NOVA_EX_OK ;;
+  -v|--version) out "nova $VERSION"; exit $NOVA_EX_OK ;;
+  --) shift; break ;;
+  -*) err "unknown global flag: $1"; fix_hint "see 'nova help'"; exit $NOVA_EX_USAGE ;;
+  *) break ;;
+esac; export NOVA_JSON NOVA_QUIET NOVA_DRYRUN; shift; done
+
+CMD="${1:-}"; [ $# -gt 0 ] && shift || true
+
+case "$CMD" in
+  ""|help) usage; exit $NOVA_EX_OK ;;
+
+  doctor)  exec bash "$NOVA_DIR/cmd/doctor.sh" "$@" ;;
+
+  # lifecycle — thin wrappers over the Makefile (no behaviour change)
+  status|ps) run make -C "$REPO" ps ;;
+  up)        if [ "${1:-}" = "--vision" ]; then run make -C "$REPO" up-with-vision; else run make -C "$REPO" up; fi ;;
+  down)      run make -C "$REPO" down ;;
+  build)     run make -C "$REPO" build ;;
+  restart)   run make -C "$REPO" restart ;;
+  logs)      run make -C "$REPO" logs ;;
+
+  # planned this round — explicit, honest stubs
+  hw|fix|fly|cal)
+    err "'nova $CMD' is planned but not built yet (this round: foundation + doctor + lifecycle)"
+    fix_hint "for now: doctor → 'nova doctor'; lifecycle → 'nova up|down|status|build|logs'"
+    exit $NOVA_EX_USAGE ;;
+
+  *) err "unknown command: $CMD"; fix_hint "run 'nova help'"; exit $NOVA_EX_USAGE ;;
+esac

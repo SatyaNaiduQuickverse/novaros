@@ -1,0 +1,75 @@
+# nova CLI
+
+`nova` is the operator CLI for the NovaROS stack — one front door for everyday
+lifecycle, deep diagnostics, hardware management, and recovery. It is a
+**control plane**: it routes to existing tools (Makefile, scripts, service HTTP
+APIs) and changes **no** runtime behaviour.
+
+Design follows researched, battle-tested conventions (clig.dev, kubectl,
+npm/flutter doctor): verb-noun dispatch, examples-first help, `--json`/`--quiet`,
+stdout=data / stderr=messaging, mapped exit codes, `--dry-run`, and a doctor
+that is read-only by default with `--fix` as an explicit opt-in.
+
+## Install
+
+```bash
+sudo ln -sf "$(pwd)/cli/nova" /usr/local/bin/nova
+nova help
+```
+
+## Architecture (three layers)
+
+```
+  bin: cli/nova            dispatch + help only (no logic)
+  lib: cli/lib/registry.sh ★ single source of truth — services & peripherals
+       cli/lib/common.sh   shared helpers (logging, json, exit codes)
+  cmd: cli/cmd/doctor.sh   per-subsystem checks derived from the registry
+  ─────────────────────────────────────────────────────────────────────────
+  backends (unchanged):    Makefile · scripts/*.sh · pi_connectivity ·
+                           service HTTP APIs (:8080 :5003 :5004 :5000)
+```
+
+**Registry = single source of truth.** Every service and peripheral is declared
+once in `registry.sh`; `doctor` (and future `status`/`hw`/`fix`) iterate those
+declarations, so adding a service/device is one line and it appears everywhere —
+no coverage drift.
+
+## Commands
+
+```
+  nova status              container + port overview     (make ps)
+  nova up [--vision]       start the stack               (make up / up-with-vision)
+  nova down                stop the stack                (make down)
+  nova restart             restart services              (make restart)
+  nova build               build images                  (make build)
+  nova logs                tail logs                     (make logs)
+  nova doctor [--fix]      deep health check + remedies  ★flagship★
+
+  nova hw ...              (planned) detect/config/enable peripherals
+  nova fix ...             (planned) one-command recoveries
+```
+
+Global flags: `--json` (machine output), `--quiet`, `--dry-run`.
+
+## doctor
+
+`nova doctor` checks, with severity PASS / WARN / FAIL and an exact fix for each
+problem: containers, service health endpoints, FC/MAVROS, ELRS uplink+downlink,
+translator, internet-control (local + Tailscale), every peripheral, and a
+field-learned deep-check pass (USB `error -71` wedge, ESP MAC drift, thermal
+throttle, disk). Exit 0 if healthy, 1 if any FAIL.
+
+```bash
+nova doctor                 # human report with remedies
+nova doctor --json | jq .   # machine-readable
+nova doctor --fix           # apply only SAFE fixes (restart down container,
+                            #   reconnect MAVROS, re-run hw config);
+                            #   physical fixes are instructed, never auto-run
+```
+
+## What it never does
+
+No changes to services, compose files, Dockerfiles, or app code. Every command
+bottoms out in something that already exists — the CLI only organizes and
+diagnoses. (`scripts/system_health.sh` remains as a standalone; `nova doctor`
+supersedes it with the registry + remediation layer.)
