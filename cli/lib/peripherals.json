@@ -1,0 +1,13 @@
+{
+  "_comment": "Peripheral catalog — single source of truth, read by BOTH the nova CLI (bash) and the peripheral manager (python). Add a device type = add a row. match: substrings tested case-insensitively against the /dev/.../by-id name; '*' = catch-all (keep it last). driver: none=Cube/MAVROS owns it (Tier 1) | builtin:<svc>=an existing NovaROS service | generic=generic passthrough (Tier 2) | driver:<name>=dedicated driver (Tier 3). tier: 1 out-of-box | 2 generic passthrough | 3 driver. safety: passive | actuated.",
+  "catalog": [
+    {"key": "fc",             "bus": "usb-serial", "match": ["ArduPilot", "Pixhawk", "CubeOrange", "MicoAir"], "protocol": "mavlink",        "driver": "builtin:mavros",         "tier": 1, "safety": "passive",  "desc": "Flight controller (via MAVROS)"},
+    {"key": "elrs",           "bus": "usb-serial", "match": ["Espressif"],                                       "protocol": "crsf",           "driver": "builtin:elrs-telemetry", "tier": 1, "safety": "passive",  "desc": "ELRS/CRSF bridge (ESP32)"},
+    {"key": "modem",          "bus": "usb-serial", "match": ["SimTech", "SimCom", "Quectel"],                    "protocol": "qmi/at",         "driver": "builtin:modemmanager",   "tier": 1, "safety": "passive",  "desc": "LTE/4G/5G modem"},
+    {"key": "gps",            "bus": "usb-serial", "match": ["u-blox", "ublox", "GNSS", "GPS"],                  "protocol": "nmea",           "driver": "generic",                "tier": 2, "safety": "passive",  "desc": "USB GPS/GNSS (NMEA)"},
+    {"key": "gimbal-storm32", "bus": "usb-serial", "match": ["STorM32", "OlliW"],                                "protocol": "mavlink-gimbal", "driver": "none",                   "tier": 1, "safety": "actuated", "desc": "STorM32 MAVLink gimbal (via FC)"},
+    {"key": "gimbal-siyi",    "bus": "usb-serial", "match": ["SIYI"],                                            "protocol": "siyi",           "driver": "driver:gimbal-siyi",     "tier": 3, "safety": "actuated", "desc": "SIYI gimbal/camera block"},
+    {"key": "camera-uvc",     "bus": "usb-video",  "match": ["*"],                                               "protocol": "uvc",            "driver": "builtin:camera",         "tier": 1, "safety": "passive",  "desc": "USB UVC camera"},
+    {"key": "serial-generic", "bus": "usb-serial", "match": ["*"],                                               "protocol": "raw",            "driver": "generic",                "tier": 2, "safety": "passive",  "desc": "Any serial/USB device (raw passthrough)"}
+  ]
+}

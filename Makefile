@@ -25,6 +25,7 @@ COMPOSE_ROOT_FILE   := $(ROOT_DIR)/docker-compose.yml
 COMPOSE_ROS2_DIR    := $(ROOT_DIR)/ros2
 COMPOSE_ELRS_DIR    := $(ROOT_DIR)/modules/elrs_telemetry
 COMPOSE_BRIDGE_DIR  := $(ROOT_DIR)/modules/drone_bridge
+COMPOSE_PERIPH_DIR  := $(ROOT_DIR)/modules/peripheral_bridge
 
 # ros2/docker-compose.yml services we want in production:
 #   drone   — drone-control container (FastAPI + MAVROS supervisor)
@@ -63,6 +64,10 @@ build: _check_disk
 	@echo ""
 	@echo "[build] drone_bridge (~330 MB)..."
 	cd $(COMPOSE_BRIDGE_DIR) && docker compose build
+	docker builder prune -f >/dev/null 2>&1 || true
+	@echo ""
+	@echo "[build] peripheral_bridge (generic passthrough, ~130 MB)..."
+	cd $(COMPOSE_PERIPH_DIR) && docker compose build
 	docker builder prune -f >/dev/null 2>&1 || true
 	@echo ""
 	@echo "[build] ros2 stack (drone-control 2.2 GB + pi-cam + vision 1.7 GB)..."

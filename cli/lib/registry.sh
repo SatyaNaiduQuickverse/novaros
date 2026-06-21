@@ -43,34 +43,10 @@ NOVA_PERIPHERALS=(
   "vtx|drm|Composite|nova hw enable vtx|sudo reboot (after enable)"
 )
 
-# ── PERIPHERAL CATALOG (pluggable devices — the manifest) ───────────────────
-# Config-as-data: one row per supported device TYPE. Adding support for a new
-# device is (usually) adding a row here — not writing code. `nova peripheral`
-# reads this to classify whatever is plugged in.
-#
-# fields: key | bus | match | protocol | driver | tier | safety | description
-#   bus      : usb-serial | usb-video | uart | can | i2c | gpio
-#   match    : comma-separated substrings matched (case-insensitive) against the
-#              device's /dev/.../by-id name; '.*' = catch-all (lowest priority)
-#   protocol : crsf | sbus | mavlink | mavlink-gimbal | nmea | uvc | raw | ...
-#   driver   : none           = handled by the Cube/MAVROS (Tier 1, FC→Pi)
-#              builtin:<name>  = an existing NovaROS service already handles it
-#              generic         = the generic serial passthrough driver (Tier 2)
-#              driver:<name>   = a dedicated driver container (Tier 3)
-#   tier     : 1 (out-of-box) | 2 (generic passthrough, config-only) | 3 (driver)
-#   safety   : passive | actuated   (actuated → confirmation/arming gate)
-#
-# Order matters: most-specific first, the '.*' generic catch-all LAST.
-NOVA_PERIPHERAL_CATALOG=(
-  "fc|usb-serial|ArduPilot,Pixhawk,CubeOrange,MicoAir|mavlink|builtin:mavros|1|passive|Flight controller (via MAVROS)"
-  "elrs|usb-serial|Espressif|crsf|builtin:elrs-telemetry|1|passive|ELRS/CRSF bridge (ESP32)"
-  "modem|usb-serial|SimTech,SimCom,Quectel|qmi/at|builtin:modemmanager|1|passive|LTE/4G/5G modem"
-  "gps|usb-serial|u-blox,ublox,GNSS,GPS|nmea|generic|2|passive|USB GPS/GNSS (NMEA)"
-  "gimbal-storm32|usb-serial|STorM32,OlliW|mavlink-gimbal|none|1|actuated|STorM32 MAVLink gimbal (via FC)"
-  "gimbal-siyi|usb-serial|SIYI|siyi|driver:gimbal-siyi|3|actuated|SIYI gimbal/camera block"
-  "camera-uvc|usb-video|.*|uvc|builtin:camera|1|passive|USB UVC camera"
-  "serial-generic|usb-serial|.*|raw|generic|2|passive|Any serial/USB device (raw passthrough)"
-)
+# ── PERIPHERAL CATALOG ──────────────────────────────────────────────────────
+# Moved to a neutral, language-agnostic manifest: cli/lib/peripherals.json
+# (read by BOTH the bash CLI and the python peripheral manager). Add a device
+# type = add a row there. See docs/PERIPHERALS.md.
 
 # ── BACKENDS (where the real logic lives — the CLI only calls these) ─────
 # Tailscale IP is auto-detected per-Pi (`tailscale ip -4`); this is only a

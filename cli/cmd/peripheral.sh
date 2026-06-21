@@ -1,115 +1,71 @@
 #!/bin/bash
-# cli/cmd/peripheral.sh — see what peripherals are supported and what's plugged in.
+# cli/cmd/peripheral.sh — see/manage pluggable peripherals (thin front-end).
 #
-#   nova peripheral list             the catalog: every supported device type + tier
-#   nova peripheral detect           scan plugged Pi devices, classify each
-#   nova peripheral status           running peripheral drivers + health (Phase 1.3+)
+#   nova peripheral list                supported device types (catalog)
+#   nova peripheral detect              classify what's plugged in
+#   nova peripheral status              running passthrough bridges + health
+#   nova peripheral plan                what auto-bridging would do (no changes)
+#   nova peripheral reconcile           start/stop bridges to match plugged devices
+#   nova peripheral bridge <dev> [--baud N] [--port P] [--name X]   one-shot bring-up
+#   nova peripheral add <match> [--baud N] [--name X]               persist a baud override
 #
-# Read-only. Classifies a plugged device against the catalog (registry.sh); an
-# unknown serial device falls through to the generic passthrough (Tier 2), so
-# "it connects" is always true. Changes nothing. Honors --json.
+# All classification + reconcile logic lives in scripts/peripheral_manager.py,
+# which reads the neutral catalog cli/lib/peripherals.json. This file only
+# dispatches + renders. Read-only except reconcile/bridge/add. Honors --json.
 
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/common.sh"
-. "$HERE/../lib/registry.sh"
 REPO="$(cd "$HERE/../.." && pwd)"
-
-# Match a by-id name against one catalog row's comma-alt 'match' field.
-# Returns 0 on hit. '.*' always hits (the generic catch-all).
-_match_row(){ # $1=byid-name  $2=match-field(comma-alt)
-    local name="$1" m="$2" re
-    [ "$m" = ".*" ] && return 0
-    re=$(printf '%s' "$m" | tr ',' '|')
-    printf '%s' "$name" | grep -qiE "$re"
-}
-
-# Classify one device name → sets CAT_KEY/PROTO/DRIVER/TIER/SAFETY/DESC.
-_classify(){ # $1=byid-name  $2=bus(usb-serial|usb-video)
-    local name="$1" bus="$2" row k b match proto drv tier safety desc
-    for row in "${NOVA_PERIPHERAL_CATALOG[@]}"; do
-        IFS='|' read -r k b match proto drv tier safety desc <<<"$row"
-        [ "$b" = "$bus" ] || continue
-        if _match_row "$name" "$match"; then
-            CAT_KEY="$k"; PROTO="$proto"; DRIVER="$drv"; TIER="$tier"; SAFETY="$safety"; DESC="$desc"; return 0
-        fi
-    done
-    CAT_KEY="unknown"; PROTO="?"; DRIVER="generic"; TIER="2"; SAFETY="passive"; DESC="unclassified — generic passthrough"
-    return 0
-}
+MGR=("python3" "$REPO/scripts/peripheral_manager.py")
 
 sub="${1:-detect}"; [ $# -gt 0 ] && shift || true
 
 case "$sub" in
   list)
-    if [ "$NOVA_JSON" = 1 ]; then
-      { echo '{"catalog":['; first=1
-        for row in "${NOVA_PERIPHERAL_CATALOG[@]}"; do
-          IFS='|' read -r k b m p d t s desc <<<"$row"
-          [ $first = 1 ] || echo ','; first=0
-          printf '{"key":"%s","bus":"%s","protocol":"%s","driver":"%s","tier":%s,"safety":"%s","desc":"%s"}' "$k" "$b" "$p" "$d" "$t" "$s" "$desc"
-        done; echo ']}'; }
-    else
+    if [ "$NOVA_JSON" = 1 ]; then "${MGR[@]}" catalog; else
       hdr "supported peripheral types (catalog)"
-      printf "  %-15s %-11s %-15s %-16s %-4s %s\n" KEY BUS PROTOCOL DRIVER TIER DESC >&2
-      for row in "${NOVA_PERIPHERAL_CATALOG[@]}"; do
-        IFS='|' read -r k b m p d t s desc <<<"$row"
-        printf "  %-15s %-11s %-15s %-16s T%-3s %s\n" "$k" "$b" "$p" "$d" "$t" "$desc" >&2
-      done
+      "${MGR[@]}" catalog | python3 -c "
+import sys,json
+rows=json.load(sys.stdin)['catalog']
+print('  %-15s %-11s %-15s %-18s %-4s %s'%('KEY','BUS','PROTOCOL','DRIVER','TIER','DESC'))
+for r in rows:
+    print('  %-15s %-11s %-15s %-18s T%-3s %s'%(r['key'],r['bus'],r['protocol'],r['driver'],r['tier'],r['desc']))" >&2
       say ""
-      say "Tier 1 = works via the Cube/MAVROS (no build)  ·  Tier 2 = generic passthrough (config only)  ·  Tier 3 = driver container"
+      say "Tier 1 = via the Cube/MAVROS (no build)  ·  Tier 2 = generic passthrough (config only)  ·  Tier 3 = driver container"
     fi
     ;;
 
   detect)
-    serial=$(ls /dev/serial/by-id/ 2>/dev/null)
-    video=$(ls /dev/v4l/by-id/ 2>/dev/null | grep index0)
-    if [ "$NOVA_JSON" = 1 ]; then
-      echo '{"devices":['; first=1
-      for n in $serial; do _classify "$n" usb-serial
-        [ $first = 1 ] || echo ','; first=0
-        printf '{"device":"%s","bus":"usb-serial","type":"%s","protocol":"%s","driver":"%s","tier":%s,"safety":"%s"}' "$n" "$CAT_KEY" "$PROTO" "$DRIVER" "$TIER" "$SAFETY"
-      done
-      for n in $video; do _classify "$n" usb-video
-        [ $first = 1 ] || echo ','; first=0
-        printf '{"device":"%s","bus":"usb-video","type":"%s","protocol":"%s","driver":"%s","tier":%s,"safety":"%s"}' "$n" "$CAT_KEY" "$PROTO" "$DRIVER" "$TIER" "$SAFETY"
-      done
-      echo ']}'
-    else
+    if [ "$NOVA_JSON" = 1 ]; then "${MGR[@]}" detect; else
       hdr "plugged-in peripherals (classified)"
-      [ -z "$serial$video" ] && { warn "no serial/video peripherals found"; exit 0; }
-      for n in $serial; do _classify "$n" usb-serial
-        tag="$CAT_KEY"; [ "$CAT_KEY" = unknown ] && tag="unknown→generic"
-        ok "$tag  [T$TIER $SAFETY]  $PROTO via $DRIVER"
-        say "        $n"
-      done
-      for n in $video; do _classify "$n" usb-video
-        ok "$CAT_KEY  [T$TIER $SAFETY]  $PROTO via $DRIVER"
-        say "        $n"
-      done
+      lines=$("${MGR[@]}" detect | python3 -c "
+import sys,json
+ds=json.load(sys.stdin)['devices']
+for x in ds:
+    t=x['type'] if x['type']!='unknown' else 'unknown->generic'
+    print('%s|T%s %s|%s via %s|%s'%(t,x['tier'],x['safety'],x['protocol'],x['driver'],x['byid']))")
+      if [ -z "$lines" ]; then warn "no serial/video peripherals found"; exit 0; fi
+      while IFS='|' read -r t ts dv byid; do ok "$t  [$ts]  $dv"; say "      $byid"; done <<<"$lines"
       say ""
       say "Anything 'unknown' still connects via generic passthrough (Tier 2)."
     fi
     ;;
 
-  status)
-    hdr "peripheral bridges (running drivers)"
-    run python3 "$REPO/scripts/peripheral_manager.py" status
-    ;;
+  status)   hdr "peripheral bridges (running drivers)"; "${MGR[@]}" status ;;
 
   plan)
     hdr "peripheral reconcile — PLAN (no changes)"
     say "what auto-bridging would start/stop for the currently plugged devices:"
-    run python3 "$REPO/scripts/peripheral_manager.py" plan
+    "${MGR[@]}" plan
     ;;
 
   reconcile|apply)
     hdr "peripheral reconcile — APPLY"
-    run python3 "$REPO/scripts/peripheral_manager.py" apply
+    run "${MGR[@]}" apply
     ;;
 
   bridge)
-    # one-shot: bring up a generic bridge for a device right now
     dev="${1:-}"; [ $# -gt 0 ] && shift || true
     baud=115200; port=5005; name=""
     while [ $# -gt 0 ]; do case "$1" in
@@ -120,15 +76,14 @@ case "$sub" in
     esac; done
     [ -n "$dev" ] || { err "usage: nova peripheral bridge <device> [--baud N] [--port P] [--name X]"; fix_hint "device = a /dev/serial/by-id/... path (see 'nova peripheral detect')"; exit $NOVA_EX_USAGE; }
     hdr "bridge $dev @ ${baud}"
-    args=(bridge "$dev" --baud "$baud" --port "$port"); [ -n "$name" ] && args+=(--name "$name")
-    run python3 "$REPO/scripts/peripheral_manager.py" "${args[@]}"; rc=$?
+    bargs=(bridge "$dev" --baud "$baud" --port "$port"); [ -n "$name" ] && bargs+=(--name "$name")
+    run "${MGR[@]}" "${bargs[@]}"; rc=$?
     [ "$NOVA_DRYRUN" = 1 ] && exit $NOVA_EX_OK
     if [ "$rc" = 0 ]; then say "→ data at http://localhost:$port/lines  (health: :$port/healthz)"
     else err "bridge failed (see error above)"; exit $NOVA_EX_FAIL; fi
     ;;
 
   add)
-    # persist a per-device baud/name so reconcile + hot-plug use it
     match="${1:-}"; [ $# -gt 0 ] && shift || true
     baud=115200; name=""
     while [ $# -gt 0 ]; do case "$1" in

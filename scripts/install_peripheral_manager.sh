@@ -45,15 +45,13 @@ ACTION=="add|remove", SUBSYSTEM=="tty", ENV{ID_BUS}=="usb", TAG+="systemd", RUN+
 ACTION=="add|remove", SUBSYSTEM=="video4linux", TAG+="systemd", RUN+="/bin/systemctl --no-block start nova-peripheral-reconcile.service"
 EOF
 
-# Build the generic passthrough image so hot-plug can actually bridge devices
-# (otherwise the manager finds the image missing and can't auto-bridge).
-if ! docker image inspect novaros/peripheral-bridge:latest >/dev/null 2>&1; then
-    echo "[..] building novaros/peripheral-bridge image (one-time)"
-    docker build -t novaros/peripheral-bridge:latest "$REPO/modules/peripheral_bridge" >/dev/null 2>&1 \
-        && echo "[ OK ] peripheral-bridge image built" \
-        || echo "[WARN] image build failed — build later: docker build -t novaros/peripheral-bridge:latest $REPO/modules/peripheral_bridge"
+# The generic passthrough image is built by `make build`. Just verify it exists
+# so hot-plug can actually bridge devices (don't build here — that's the build
+# phase's job; provision runs `make build` before this step).
+if docker image inspect novaros/peripheral-bridge:latest >/dev/null 2>&1; then
+    echo "[ OK ] peripheral-bridge image present"
 else
-    echo "[ OK ] peripheral-bridge image already present"
+    echo "[WARN] peripheral-bridge image missing — run 'make build' (or: docker compose -f $REPO/modules/peripheral_bridge/docker-compose.yml build)"
 fi
 
 systemctl daemon-reload
