@@ -45,6 +45,17 @@ ACTION=="add|remove", SUBSYSTEM=="tty", ENV{ID_BUS}=="usb", TAG+="systemd", RUN+
 ACTION=="add|remove", SUBSYSTEM=="video4linux", TAG+="systemd", RUN+="/bin/systemctl --no-block start nova-peripheral-reconcile.service"
 EOF
 
+# Build the generic passthrough image so hot-plug can actually bridge devices
+# (otherwise the manager finds the image missing and can't auto-bridge).
+if ! docker image inspect novaros/peripheral-bridge:latest >/dev/null 2>&1; then
+    echo "[..] building novaros/peripheral-bridge image (one-time)"
+    docker build -t novaros/peripheral-bridge:latest "$REPO/modules/peripheral_bridge" >/dev/null 2>&1 \
+        && echo "[ OK ] peripheral-bridge image built" \
+        || echo "[WARN] image build failed — build later: docker build -t novaros/peripheral-bridge:latest $REPO/modules/peripheral_bridge"
+else
+    echo "[ OK ] peripheral-bridge image already present"
+fi
+
 systemctl daemon-reload
 udevadm control --reload-rules && udevadm trigger --subsystem-match=tty 2>/dev/null || true
 echo "[ OK ] installed $UNIT"

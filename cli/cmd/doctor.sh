@@ -119,6 +119,16 @@ for row in "${NOVA_PERIPHERALS[@]}"; do
 done
 
 # ── pluggable peripheral bridges (Tier-2/3 drivers) ────────────────────────
+# If hot-plug is enabled, the generic bridge image must exist or plug-and-play
+# silently fails — surface that.
+if [ -f /etc/systemd/system/nova-peripheral-reconcile.service ]; then
+  hdr "peripheral hot-plug"
+  if docker image inspect novaros/peripheral-bridge:latest >/dev/null 2>&1; then
+    record PASS "hot-plug" "enabled; bridge image present"
+  else
+    record WARN "hot-plug" "enabled but bridge image missing (plug-and-play won't work)" "sudo ./scripts/install_peripheral_manager.sh  (builds the image)"
+  fi
+fi
 bridges=$(docker ps --format '{{.Names}}' 2>/dev/null | grep '^periph-' || true)
 if [ -n "$bridges" ]; then
   hdr "peripheral bridges"
