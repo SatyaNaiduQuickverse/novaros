@@ -118,6 +118,18 @@ for row in "${NOVA_PERIPHERALS[@]}"; do
   else record WARN "periph:$PD_KEY" "$PD_DETAIL" "$PD_FIX"; fi
 done
 
+# ── pluggable peripheral bridges (Tier-2/3 drivers) ────────────────────────
+bridges=$(docker ps --format '{{.Names}}' 2>/dev/null | grep '^periph-' || true)
+if [ -n "$bridges" ]; then
+  hdr "peripheral bridges"
+  for c in $bridges; do
+    port=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | sed -n 's/^PERIPH_PORT=//p')
+    code=$(http_code "http://localhost:${port:-0}/healthz")
+    if [ "$code" = 200 ]; then record PASS "bridge:$c" "streaming (:$port)"
+    else record WARN "bridge:$c" "HTTP ${code:-no-response} (:$port)" "docker logs $c"; fi
+  done
+fi
+
 # ── deep failure-map (field-learned) ───────────────────────────────────────
 hdr "deep checks"
 # USB controller wedge — error -71 after the last boot
