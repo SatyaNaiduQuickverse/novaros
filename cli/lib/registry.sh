@@ -23,6 +23,10 @@ NOVA_SERVICES=(
 # Production services that 'make up' starts (vision is opt-in, mongo via root compose).
 NOVA_PROD_CONTAINERS=(drone-control elrs-telemetry elrs-producers drone-bridge web-control novaros-mongodb)
 
+# Opt-in services — down is NORMAL, not a failure (started on demand).
+#   vision: thermal-heavy, started with 'make up-with-vision'.
+NOVA_OPTIONAL_SERVICES=(vision)
+
 # ── PERIPHERALS ─────────────────────────────────────────────────────────
 # fields: key | kind | signature | enable_or_config_hint | fix_hint
 #   kind: serial  (match in /dev/serial/by-id)
@@ -40,5 +44,7 @@ NOVA_PERIPHERALS=(
 )
 
 # ── BACKENDS (where the real logic lives — the CLI only calls these) ─────
-NOVA_INTERNET_TAILSCALE_IP="100.81.21.121"   # web dashboard over Tailscale
+# Tailscale IP is auto-detected per-Pi (`tailscale ip -4`); this is only a
+# fallback if the tailscale CLI isn't present.
+NOVA_INTERNET_TAILSCALE_IP="${NOVA_INTERNET_TAILSCALE_IP:-}"
 NOVA_WEB_PORT="5000"

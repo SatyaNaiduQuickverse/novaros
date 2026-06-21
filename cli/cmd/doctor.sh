@@ -55,6 +55,8 @@ for row in "${NOVA_SERVICES[@]}"; do
   [ "$path" = "-" ] && continue
   code=$(http_code "http://localhost:$port$path")
   if [ "$code" = 200 ] || [ "$code" = 301 ]; then record PASS "$key :$port" "HTTP $code"
+  elif printf '%s ' "${NOVA_OPTIONAL_SERVICES[@]}" | grep -qw "$key"; then
+    record WARN "$key :$port" "down (opt-in — normal)" "$restart"
   else record FAIL "$key :$port" "HTTP ${code:-no-response}" "$restart"; fi
 done
 
@@ -100,9 +102,13 @@ else record WARN "translator" "reports not-ok" "check :5004/healthz; docker rest
 # ── internet control (safety backup) ───────────────────────────────────────
 hdr "internet control"
 lc=$(http_code "http://localhost:$NOVA_WEB_PORT/")
-ts=$(http_code "http://$NOVA_INTERNET_TAILSCALE_IP:$NOVA_WEB_PORT/")
 [ "$lc" = 200 ] && record PASS "web :$NOVA_WEB_PORT" "up (local)" || record FAIL "web :$NOVA_WEB_PORT" "HTTP $lc" "docker restart web-control"
-[ "$ts" = 200 ] && record PASS "web Tailscale" "reachable ($NOVA_INTERNET_TAILSCALE_IP)" || record WARN "web Tailscale" "HTTP $ts" "check tailscale up; control device on tailnet"
+# THIS Pi's own Tailscale IP (proves remote access to *this* box), not a hardcode.
+tsip=$(tailscale ip -4 2>/dev/null | head -1); : "${tsip:=$NOVA_INTERNET_TAILSCALE_IP}"
+if [ -n "$tsip" ]; then
+  ts=$(http_code "http://$tsip:$NOVA_WEB_PORT/")
+  [ "$ts" = 200 ] && record PASS "web Tailscale" "reachable ($tsip)" || record WARN "web Tailscale" "HTTP $ts at $tsip" "check tailscale up; control device on tailnet"
+else record WARN "web Tailscale" "no tailscale IP on this host" "tailscale up"; fi
 
 # ── peripherals (from registry, via shared periph_detect) ──────────────────
 hdr "peripherals"
