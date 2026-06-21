@@ -41,11 +41,26 @@ ${C_B}HARDWARE${C_N}
 ${C_B}RECOVER${C_N}
   nova fix mavros|esp|tx|modem|link
 
+${C_B}FLIGHT${C_N}        ${C_C}(commands a real aircraft — arm/rtl confirm; --yes to skip)${C_N}
+  nova fly telem           state / battery / GPS readout (read-only)
+  nova fly mode <name>     set flight mode
+  nova fly arm|disarm      arm (confirmed) / graceful disarm
+  nova fly land|rtl|kill   LAND / RTL (confirmed) / EMERGENCY force-disarm
+
+${C_B}CALIBRATE${C_N}     ${C_C}(disarmed only; motor test needs props off)${C_N}
+  nova cal status          what's available
+  nova cal gyro|level|baro|accel|compass
+  nova cal motor <n>|motor-stop|reboot-fc
+
 ${C_B}EXAMPLES${C_N}
   nova doctor                      # is everything healthy? what to fix?
   nova doctor --json | jq .        # machine-readable for automation
   nova up && nova status           # bring up, then verify
   nova --dry-run fix mavros        # show what a fix would do, change nothing
+  nova --dry-run fly arm           # show the arm request, command nothing
+  nova fly telem                   # quick is-it-alive readout
+
+Global flags: --json  --quiet  --dry-run  --yes (skip confirmations)
 
 Run 'nova <command> --help' for command detail.
 EOF
@@ -56,12 +71,13 @@ while [ $# -gt 0 ]; do case "$1" in
   --json)    NOVA_JSON=1 ;;
   --quiet|-q) NOVA_QUIET=1 ;;
   --dry-run) NOVA_DRYRUN=1 ;;
+  --yes|-y)  NOVA_YES=1 ;;
   -h|--help|help) usage; exit $NOVA_EX_OK ;;
   -v|--version) out "nova $VERSION"; exit $NOVA_EX_OK ;;
   --) shift; break ;;
   -*) err "unknown global flag: $1"; fix_hint "see 'nova help'"; exit $NOVA_EX_USAGE ;;
   *) break ;;
-esac; export NOVA_JSON NOVA_QUIET NOVA_DRYRUN; shift; done
+esac; export NOVA_JSON NOVA_QUIET NOVA_DRYRUN NOVA_YES; shift; done
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift || true
 
@@ -71,6 +87,8 @@ case "$CMD" in
   doctor)  exec bash "$NOVA_DIR/cmd/doctor.sh" "$@" ;;
   hw)      exec bash "$NOVA_DIR/cmd/hw.sh"     "$@" ;;
   fix)     exec bash "$NOVA_DIR/cmd/fix.sh"    "$@" ;;
+  fly)     exec bash "$NOVA_DIR/cmd/fly.sh"    "$@" ;;
+  cal)     exec bash "$NOVA_DIR/cmd/cal.sh"    "$@" ;;
 
   # lifecycle — thin wrappers over the Makefile (no behaviour change)
   status|ps) run make -C "$REPO" ps ;;
@@ -79,12 +97,6 @@ case "$CMD" in
   build)     run make -C "$REPO" build ;;
   restart)   run make -C "$REPO" restart ;;
   logs)      run make -C "$REPO" logs ;;
-
-  # planned — explicit, honest stubs
-  fly|cal)
-    err "'nova $CMD' is planned but not built yet (next round: flight control + calibration)"
-    fix_hint "for now use the web UI / existing endpoints; available: doctor, hw, fix, lifecycle"
-    exit $NOVA_EX_USAGE ;;
 
   *) err "unknown command: $CMD"; fix_hint "run 'nova help'"; exit $NOVA_EX_USAGE ;;
 esac

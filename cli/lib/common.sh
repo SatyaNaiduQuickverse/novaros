@@ -20,6 +20,11 @@ NOVA_EX_UNAVAIL=3     # a required dependency/endpoint unavailable
 : "${NOVA_QUIET:=0}"   # --quiet
 : "${NOVA_JSON:=0}"    # --json
 : "${NOVA_DRYRUN:=0}"  # --dry-run
+: "${NOVA_YES:=0}"     # --yes (skip confirmation prompts)
+
+# drone-control FastAPI base + a sane default request timeout.
+NOVA_DRONE_URL="${NOVA_DRONE_URL:-http://localhost:8080}"
+NOVA_HTTP_TIMEOUT="${NOVA_HTTP_TIMEOUT:-15}"
 
 # Colours only on a TTY and only when not in --json mode.
 if [ -t 2 ] && [ "${NOVA_JSON:-0}" != 1 ]; then
@@ -95,4 +100,49 @@ periph_detect(){ # $1 = registry row
         *)       PD_STATUS=missing; PD_DETAIL="unknown kind" ;;
     esac
     return 0
+}
+
+# Confirm a dangerous, hard-to-reverse action. Returns 0 to proceed.
+#   --dry-run  → never proceeds with the real action; notes the prompt
+#   --yes/-y   → auto-confirm (for scripted/headless use; opt-in)
+#   no TTY and no --yes → refuse (won't arm a drone from a blind pipe)
+confirm(){ # $1 = human prompt
+    [ "$NOVA_DRYRUN" = 1 ] && { say "[dry-run] would confirm: $1"; return 0; }
+    [ "$NOVA_YES" = 1 ] && { say "(--yes) $1"; return 0; }
+    # Probe for a usable controlling terminal by actually opening it on fd 3
+    # ([ -r /dev/tty ] passes on perm bits even when there's no tty to open).
+    if { exec 3<>/dev/tty; } 2>/dev/null; then
+        local ans
+        printf "${C_Y}%s${C_N} [y/N] " "$1" >&3
+        read -r ans <&3 || { exec 3>&-; return 1; }
+        exec 3>&-
+        case "$ans" in y|Y|yes|YES|Yes) return 0 ;; *) return 1 ;; esac
+    fi
+    err "refusing — needs confirmation but no TTY (re-run with --yes if you really mean it): $1"
+    return 1
+}
+
+# POST to the drone-control API, honouring --dry-run. Echoes the raw body.
+post_json(){ # $1 = url   $2 = json body (optional)
+    if [ "$NOVA_DRYRUN" = 1 ]; then
+        { printf "${C_C}[dry-run]${C_N} POST %s %s\n" "$1" "${2:-}" >/dev/tty; } 2>/dev/null \
+          || printf "[dry-run] POST %s %s\n" "$1" "${2:-}" >&2
+        return 0
+    fi
+    if [ -n "${2:-}" ]; then
+        curl -s -m "$NOVA_HTTP_TIMEOUT" -X POST -H 'Content-Type: application/json' -d "$2" "$1" 2>/dev/null
+    else
+        curl -s -m "$NOVA_HTTP_TIMEOUT" -X POST "$1" 2>/dev/null
+    fi
+}
+
+# Parse + report a {success,message} API response. Returns 0 on success.
+report_result(){ # $1 = raw response body
+    [ "$NOVA_DRYRUN" = 1 ] && return 0
+    local raw="$1" ok msg
+    if [ -z "$raw" ]; then err "no response from drone-control (down? → 'nova doctor')"; return 1; fi
+    ok=$(printf '%s' "$raw"  | python3 -c "import sys,json;print(json.load(sys.stdin).get('success'))" 2>/dev/null)
+    msg=$(printf '%s' "$raw" | python3 -c "import sys,json;print(json.load(sys.stdin).get('message',''))" 2>/dev/null)
+    if [ "$ok" = True ]; then ok "${msg:-ok}"; return 0
+    else err "${msg:-unexpected response: $raw}"; return 1; fi
 }

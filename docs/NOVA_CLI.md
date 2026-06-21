@@ -49,9 +49,13 @@ no coverage drift.
   nova hw config           auto-set per-Pi device paths (ESP serial, camera)
   nova hw enable vision|vtx|cellular
   nova fix mavros|esp|tx|modem|link    one-command recoveries
+
+  nova fly telem|mode|arm|disarm|land|rtl|kill    flight control
+  nova cal status|gyro|level|baro|accel|compass|motor|reboot-fc  calibration
 ```
 
-Global flags: `--json` (machine output), `--quiet`, `--dry-run`.
+Global flags: `--json` (machine output), `--quiet`, `--dry-run`,
+`--yes` (skip confirmation prompts).
 
 ## hw
 
@@ -91,6 +95,46 @@ nova doctor --json | jq .   # machine-readable
 nova doctor --fix           # apply only SAFE fixes (restart down container,
                             #   reconnect MAVROS, re-run hw config);
                             #   physical fixes are instructed, never auto-run
+```
+
+## fly
+
+`nova fly` commands a **real aircraft** over the drone-control API (`:8080`).
+
+```
+  nova fly telem            read-only state / battery / GPS readout
+  nova fly mode <name>      set flight mode (stabilize alt_hold loiter auto
+                            guided brake rtl land poshold acro smart_rtl autotune)
+  nova fly arm              arm for manual flight (POST /control/arm)   [confirm]
+  nova fly disarm           graceful disarm, escalates to force if needed
+  nova fly land             LAND mode
+  nova fly rtl              RTL mode                                    [confirm]
+  nova fly kill             EMERGENCY force-disarm (POST /disarm/force) — instant
+```
+
+Safety model: `arm`, `rtl`, and `smart_rtl` prompt for confirmation; `--yes`
+skips the prompt; on a pipe with no TTY a confirmation **refuses** rather than
+proceed. `kill` is an emergency stop — it runs immediately with no prompt.
+Everything honours `--dry-run` (prints the exact request, commands nothing).
+Uses the canonical client endpoints (`/control/arm`, `/control/disarm`) so
+virtual-TX setup and force-disarm escalation happen as designed.
+
+## cal
+
+`nova cal` wraps the calibration suite. **All calibration requires disarmed** —
+`nova cal` checks armed state and refuses if armed. The motor test spins a
+motor, so it is gated behind a "props removed?" confirmation.
+
+```
+  nova cal status           what's available (armed state gates everything)
+  nova cal gyro             gyro cal (hold still)
+  nova cal level            level horizon / AHRS trim (flat surface)
+  nova cal baro             reset barometer ground datum
+  nova cal accel [--full]   simple (level) | --full 6-point interactive
+  nova cal compass          start cal + live progress bar; reboot FC after
+  nova cal motor <n> [--throttle PCT] [--duration S]   spin one motor  [PROPS OFF]
+  nova cal motor-stop       emergency stop the motor test
+  nova cal reboot-fc        reboot the flight controller
 ```
 
 ## What it never does
