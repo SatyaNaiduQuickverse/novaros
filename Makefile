@@ -66,13 +66,15 @@ build: _check_disk
 	cd $(COMPOSE_BRIDGE_DIR) && docker compose build
 	docker builder prune -f >/dev/null 2>&1 || true
 	@echo ""
-	@echo "[build] peripheral_bridge (generic passthrough, ~130 MB)..."
-	cd $(COMPOSE_PERIPH_DIR) && docker compose build
-	docker builder prune -f >/dev/null 2>&1 || true
-	@echo ""
 	@echo "[build] ros2 stack (drone-control 2.2 GB + pi-cam + vision 1.7 GB)..."
 	@echo "[build] WARNING: this stack needs ~5 GB free during build"
 	cd $(COMPOSE_ROS2_DIR) && docker compose build
+	docker builder prune -f >/dev/null 2>&1 || true
+	@echo ""
+	@echo "[build] peripheral_bridge (generic passthrough, ~130 MB)..."
+	# Plain `docker build` (NOT compose) — the compose file requires PERIPH_DEVICE
+	# at interpolation time, which isn't set during a build.
+	docker build -t novaros/peripheral-bridge:latest $(COMPOSE_PERIPH_DIR)
 	docker builder prune -f >/dev/null 2>&1 || true
 	@echo ""
 	@echo "[build] done"
