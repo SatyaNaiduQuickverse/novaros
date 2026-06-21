@@ -9,7 +9,10 @@
 # Help:     nova help
 
 set -u
-NOVA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinks — nova is typically symlinked into /usr/local/bin, so
+# BASH_SOURCE points at the link, not the repo. Follow it to find lib/ + cmd/.
+NOVA_SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+NOVA_DIR="$(cd "$(dirname "$NOVA_SELF")" && pwd)"
 . "$NOVA_DIR/lib/common.sh"
 . "$NOVA_DIR/lib/registry.sh"
 REPO="$(cd "$NOVA_DIR/.." && pwd)"
