@@ -27,8 +27,12 @@ NOVA_DRONE_URL="${NOVA_DRONE_URL:-http://localhost:8080}"
 NOVA_HTTP_TIMEOUT="${NOVA_HTTP_TIMEOUT:-15}"
 
 # Colours only on a TTY and only when not in --json mode.
+# Use ANSI-C quoting ($'...') so these hold REAL escape bytes — they then render
+# whether used in a printf format OR passed as an argument (e.g. via say()).
+# Plain "\033..." only renders in a format string, which is how raw \033[...]
+# leaked into the summary line.
 if [ -t 2 ] && [ "${NOVA_JSON:-0}" != 1 ]; then
-    C_G="\033[0;32m"; C_Y="\033[1;33m"; C_R="\033[0;31m"; C_B="\033[0;34m"; C_C="\033[1;36m"; C_N="\033[0m"
+    C_G=$'\033[0;32m'; C_Y=$'\033[1;33m'; C_R=$'\033[0;31m'; C_B=$'\033[0;34m'; C_C=$'\033[1;36m'; C_N=$'\033[0m'
 else C_G=""; C_Y=""; C_R=""; C_B=""; C_C=""; C_N=""; fi
 
 # Messaging → stderr (so stdout stays clean for data/--json).

@@ -84,6 +84,19 @@ esac; export NOVA_JSON NOVA_QUIET NOVA_DRYRUN NOVA_YES; shift; done
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift || true
 
+# Global flags may also appear AFTER the subcommand (e.g. `nova doctor --json`).
+# Pull them out of the remaining args so subcommands see only their own args.
+_rest=()
+for a in "$@"; do case "$a" in
+  --json)     NOVA_JSON=1 ;;
+  --quiet|-q) NOVA_QUIET=1 ;;
+  --dry-run)  NOVA_DRYRUN=1 ;;
+  --yes|-y)   NOVA_YES=1 ;;
+  *)          _rest+=("$a") ;;
+esac; done
+export NOVA_JSON NOVA_QUIET NOVA_DRYRUN NOVA_YES
+set -- ${_rest[@]+"${_rest[@]}"}
+
 case "$CMD" in
   ""|help) usage; exit $NOVA_EX_OK ;;
 
