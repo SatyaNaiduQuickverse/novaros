@@ -43,10 +43,11 @@ phase(){ printf "\n${C}═══ %s ═══${N}\n" "$*"; }
 [ "$(id -u)" -eq 0 ] || { err "must run as root (sudo)"; exit 1; }
 
 # ── flags ─────────────────────────────────────────────────────────────────
-DO_HOST=1; DO_VTX=1; DO_VISION=1; DO_CELLULAR=1; CARRIER=jio; AUTO_REBOOT=0
+DO_HOST=1; DO_VTX=1; DO_VISION=1; DO_CELLULAR=1; CARRIER=jio; AUTO_REBOOT=0; DO_HOTPLUG=1
 while [ $# -gt 0 ]; do case "$1" in
     --skip-host) DO_HOST=0;; --no-vtx) DO_VTX=0;; --no-vision) DO_VISION=0;;
     --no-cellular) DO_CELLULAR=0;; --carrier) CARRIER="$2"; shift;;
+    --no-hotplug) DO_HOTPLUG=0;;
     --auto-reboot) AUTO_REBOOT=1;; *) warn "unknown flag: $1";;
 esac; shift; done
 
@@ -116,6 +117,13 @@ else warn "skipping 'make up' due to earlier failure"; fi
 if ln -sf "$REPO/cli/nova" /usr/local/bin/nova 2>/dev/null; then
     ok "nova CLI installed → /usr/local/bin/nova (try: nova doctor)"
 else warn "could not symlink nova CLI (run: sudo ln -sf $REPO/cli/nova /usr/local/bin/nova)"; fi
+
+# ── peripheral hot-plug (plug a device → it appears; opt out with --no-hotplug) ─
+if [ "$DO_HOTPLUG" = 1 ]; then
+    bash "$HERE/install_peripheral_manager.sh" >/dev/null 2>&1 \
+        && ok "peripheral hot-plug enabled (plug a serial device → 'nova peripheral status')" \
+        || warn "hot-plug install skipped (run later: sudo ./scripts/install_peripheral_manager.sh)"
+fi
 
 # ── done ───────────────────────────────────────────────────────────────────
 phase "summary"

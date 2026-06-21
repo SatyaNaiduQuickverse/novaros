@@ -45,17 +45,20 @@ Cube; data/compute gear → the Pi's USB.**
    - A **camera** shows as `camera-uvc` (handled).
    - A **known serial type** (e.g. GPS) shows its type.
    - **Anything else** shows `unknown→generic` — that's fine, it still streams.
-3. Start its bridge (or it auto-starts if the manager is installed):
+3. Bring it up. Easiest — one command (set the device's baud; GPS is usually 9600):
    ```bash
-   sudo nova peripheral reconcile   # start bridges for plugged generic devices
-   nova peripheral status           # confirm it's streaming
+   sudo nova peripheral bridge /dev/serial/by-id/usb-XXXX-if00 --baud 9600
    curl localhost:5005/lines        # see its data
    ```
 
-To make this automatic on plug/unplug, install the hot-plug manager **once**:
+**Plug-and-play (recommended):** hot-plug is installed by provisioning
+(`--no-hotplug` to opt out), so a plugged device auto-bridges. If a device needs
+a non-default baud, register it once so auto-bridging uses it:
 ```bash
-sudo ./scripts/install_peripheral_manager.sh
+sudo nova peripheral add u-blox --baud 9600 --name gps   # match = part of the by-id name
+nova peripheral status                                   # what's streaming
 ```
+(Default baud is 115200; only `add` devices that differ.)
 
 ## Case C — exotic device needing decoding (rare)
 

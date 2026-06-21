@@ -28,8 +28,35 @@ import subprocess, json, sys, hashlib, os
 IMAGE  = "novaros/peripheral-bridge:latest"
 PREFIX = "periph-"
 BASE_PORT = 5005
+DEFAULT_BAUD = 115200
+# Per-device overrides (baud/name), so a GPS@9600 isn't read at 115200.
+# Lines: match|baud|name   (match = case-insensitive substring of the by-id name)
+CONF = os.environ.get("NOVA_PERIPH_CONF", "/etc/nova/peripherals.conf")
 # Call the repo's CLI directly so we don't depend on `nova` being on PATH.
 NOVA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cli", "nova")
+
+
+def read_conf():
+    rows = []
+    try:
+        for ln in open(CONF):
+            ln = ln.split("#", 1)[0].strip()
+            if not ln:
+                continue
+            parts = (ln.split("|") + ["", "", ""])[:3]
+            rows.append({"match": parts[0].strip(),
+                         "baud": int(parts[1]) if parts[1].strip().isdigit() else DEFAULT_BAUD,
+                         "name": parts[2].strip()})
+    except FileNotFoundError:
+        pass
+    return rows
+
+
+def _override(device, conf):
+    for r in conf:
+        if r["match"] and r["match"].lower() in device.lower():
+            return r["baud"], (r["name"] or None)
+    return DEFAULT_BAUD, None
 
 
 def _run(cmd, **kw):
@@ -53,14 +80,16 @@ def _slug(dev):
 
 
 def desired(devices):
-    """Map container-name -> {device, port} for devices we should bridge."""
+    """Map container-name -> {device, port, baud} for devices we should bridge."""
+    conf = read_conf()
     gens = [d for d in devices
             if d.get("driver") == "generic"
             and d.get("safety") == "passive"
             and d.get("bus") == "usb-serial"]
     out = {}
     for i, d in enumerate(sorted(gens, key=lambda z: z["device"])):
-        out[PREFIX + _slug(d["device"])] = {"device": d["device"], "port": BASE_PORT + i}
+        baud, _name = _override(d["device"], conf)
+        out[PREFIX + _slug(d["device"])] = {"device": d["device"], "port": BASE_PORT + i, "baud": baud}
     return out
 
 
@@ -92,14 +121,31 @@ def apply():
         _run(["docker", "rm", "-f", n])
     for n in start:
         d = des[n]
-        print(f"start {n}  ({d['device']} -> :{d['port']})")
+        print(f"start {n}  ({d['device']} @ {d['baud']} -> :{d['port']})")
         _run(["docker", "run", "-d", "--name", n, "--restart", "unless-stopped",
               "--network", "host",
               "--device", f"{d['device']}:{d['device']}",
               "-e", f"PERIPH_DEVICE={d['device']}",
               "-e", f"PERIPH_PORT={d['port']}",
+              "-e", f"PERIPH_BAUD={d['baud']}",
               "-e", f"PERIPH_NAME={n}", IMAGE])
     return des, start, stop
+
+
+def bridge_one(device, baud=DEFAULT_BAUD, port=BASE_PORT, name=None):
+    """One-shot: bring up a single bridge for a specific device (manual case)."""
+    if not _image_exists():
+        return {"ok": False, "error": f"image {IMAGE} missing — "
+                "docker compose -f modules/peripheral_bridge/docker-compose.yml build"}
+    cname = name or (PREFIX + _slug(device))
+    _run(["docker", "rm", "-f", cname])
+    r = _run(["docker", "run", "-d", "--name", cname, "--restart", "unless-stopped",
+              "--network", "host", "--device", f"{device}:{device}",
+              "-e", f"PERIPH_DEVICE={device}", "-e", f"PERIPH_PORT={port}",
+              "-e", f"PERIPH_BAUD={baud}", "-e", f"PERIPH_NAME={cname}", IMAGE])
+    ok = r.returncode == 0
+    return {"ok": ok, "container": cname, "port": port, "baud": baud,
+            "error": (r.stderr.strip() if not ok else None)}
 
 
 def status():
@@ -130,8 +176,20 @@ def main():
             print(f"{n}  :{p}\n   {h}")
         if not running():
             print("(no peripheral bridges running)")
+    elif cmd == "bridge":
+        # peripheral_manager.py bridge <device> [--baud N] [--port P] [--name X]
+        dev = next((a for a in args[1:] if not a.startswith("--")), None)
+        if not dev:
+            sys.stderr.write("usage: peripheral_manager.py bridge <device> [--baud N] [--port P] [--name X]\n")
+            sys.exit(2)
+        def opt(flag, default=None):
+            return args[args.index(flag) + 1] if flag in args else default
+        res = bridge_one(dev, baud=int(opt("--baud", DEFAULT_BAUD)),
+                         port=int(opt("--port", BASE_PORT)), name=opt("--name"))
+        print(json.dumps(res, indent=2))
+        sys.exit(0 if res["ok"] else 1)
     else:
-        sys.stderr.write("usage: peripheral_manager.py plan|apply|status [--stdin]\n")
+        sys.stderr.write("usage: peripheral_manager.py plan|apply|status|bridge [--stdin]\n")
         sys.exit(2)
 
 

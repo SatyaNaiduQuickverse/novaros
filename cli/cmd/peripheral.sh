@@ -108,6 +108,42 @@ case "$sub" in
     run python3 "$REPO/scripts/peripheral_manager.py" apply
     ;;
 
-  -h|--help) echo "usage: nova peripheral list|detect|status|plan|reconcile"; exit $NOVA_EX_OK ;;
-  *) err "unknown 'nova peripheral' subcommand: $sub"; fix_hint "list | detect | status | plan | reconcile"; exit $NOVA_EX_USAGE ;;
+  bridge)
+    # one-shot: bring up a generic bridge for a device right now
+    dev="${1:-}"; [ $# -gt 0 ] && shift || true
+    baud=115200; port=5005; name=""
+    while [ $# -gt 0 ]; do case "$1" in
+      --baud) baud="${2:-115200}"; shift 2 ;;
+      --port) port="${2:-5005}"; shift 2 ;;
+      --name) name="${2:-}"; shift 2 ;;
+      *) err "unknown flag: $1"; exit $NOVA_EX_USAGE ;;
+    esac; done
+    [ -n "$dev" ] || { err "usage: nova peripheral bridge <device> [--baud N] [--port P] [--name X]"; fix_hint "device = a /dev/serial/by-id/... path (see 'nova peripheral detect')"; exit $NOVA_EX_USAGE; }
+    hdr "bridge $dev @ ${baud}"
+    args=(bridge "$dev" --baud "$baud" --port "$port"); [ -n "$name" ] && args+=(--name "$name")
+    run python3 "$REPO/scripts/peripheral_manager.py" "${args[@]}"
+    [ "$NOVA_DRYRUN" = 1 ] || say "→ data at http://localhost:$port/lines  (health: :$port/healthz)"
+    ;;
+
+  add)
+    # persist a per-device baud/name so reconcile + hot-plug use it
+    match="${1:-}"; [ $# -gt 0 ] && shift || true
+    baud=115200; name=""
+    while [ $# -gt 0 ]; do case "$1" in
+      --baud) baud="${2:-115200}"; shift 2 ;;
+      --name) name="${2:-}"; shift 2 ;;
+      *) err "unknown flag: $1"; exit $NOVA_EX_USAGE ;;
+    esac; done
+    [ -n "$match" ] || { err "usage: nova peripheral add <device-substring> [--baud N] [--name X]"; exit $NOVA_EX_USAGE; }
+    conf="${NOVA_PERIPH_CONF:-/etc/nova/peripherals.conf}"
+    if [ "$NOVA_DRYRUN" = 1 ]; then say "[dry-run] would append to $conf: $match|$baud|$name"; exit $NOVA_EX_OK; fi
+    mkdir -p "$(dirname "$conf")" 2>/dev/null || { err "cannot write $conf"; fix_hint "sudo nova peripheral add ..."; exit $NOVA_EX_FAIL; }
+    printf '%s|%s|%s\n' "$match" "$baud" "$name" >> "$conf" 2>/dev/null \
+      && ok "saved: $match → ${baud} baud${name:+ (name $name)} in $conf" \
+      || { err "cannot write $conf (need root?)"; fix_hint "sudo nova peripheral add $match --baud $baud"; exit $NOVA_EX_FAIL; }
+    say "applies on next 'nova peripheral reconcile' or hot-plug event"
+    ;;
+
+  -h|--help) echo "usage: nova peripheral list|detect|status|plan|reconcile|bridge <dev>|add <match>"; exit $NOVA_EX_OK ;;
+  *) err "unknown 'nova peripheral' subcommand: $sub"; fix_hint "list|detect|status|plan|reconcile|bridge|add"; exit $NOVA_EX_USAGE ;;
 esac
