@@ -121,8 +121,10 @@ case "$sub" in
     [ -n "$dev" ] || { err "usage: nova peripheral bridge <device> [--baud N] [--port P] [--name X]"; fix_hint "device = a /dev/serial/by-id/... path (see 'nova peripheral detect')"; exit $NOVA_EX_USAGE; }
     hdr "bridge $dev @ ${baud}"
     args=(bridge "$dev" --baud "$baud" --port "$port"); [ -n "$name" ] && args+=(--name "$name")
-    run python3 "$REPO/scripts/peripheral_manager.py" "${args[@]}"
-    [ "$NOVA_DRYRUN" = 1 ] || say "→ data at http://localhost:$port/lines  (health: :$port/healthz)"
+    run python3 "$REPO/scripts/peripheral_manager.py" "${args[@]}"; rc=$?
+    [ "$NOVA_DRYRUN" = 1 ] && exit $NOVA_EX_OK
+    if [ "$rc" = 0 ]; then say "→ data at http://localhost:$port/lines  (health: :$port/healthz)"
+    else err "bridge failed (see error above)"; exit $NOVA_EX_FAIL; fi
     ;;
 
   add)
