@@ -137,7 +137,9 @@ def bridge_one(device, baud=DEFAULT_BAUD, port=BASE_PORT, name=None):
     if not _image_exists():
         return {"ok": False, "error": f"image {IMAGE} missing — "
                 "docker compose -f modules/peripheral_bridge/docker-compose.yml build"}
-    cname = name or (PREFIX + _slug(device))
+    cname = name or _slug(device)
+    if not cname.startswith(PREFIX):   # always periph-* so status/doctor track it
+        cname = PREFIX + cname
     _run(["docker", "rm", "-f", cname])
     r = _run(["docker", "run", "-d", "--name", cname, "--restart", "unless-stopped",
               "--network", "host", "--device", f"{device}:{device}",
