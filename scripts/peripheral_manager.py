@@ -59,9 +59,11 @@ def classify_one(byid, bus, path, catalog):
             if m == "*" or m.lower() in byid.lower():
                 return {"device": path, "byid": byid, "bus": bus, "type": row["key"],
                         "protocol": row["protocol"], "driver": row["driver"],
-                        "tier": row["tier"], "safety": row["safety"]}
+                        "tier": row["tier"], "safety": row["safety"],
+                        "baud": row.get("baud", DEFAULT_BAUD)}
     return {"device": path, "byid": byid, "bus": bus, "type": "unknown",
-            "protocol": "?", "driver": "generic", "tier": 2, "safety": "passive"}
+            "protocol": "?", "driver": "generic", "tier": 2, "safety": "passive",
+            "baud": DEFAULT_BAUD}
 
 
 def scan_devices():
@@ -109,7 +111,7 @@ def _override(device, conf):
     for r in conf:
         if r["match"] and r["match"].lower() in device.lower():
             return r["baud"], (r["name"] or None)
-    return DEFAULT_BAUD, None
+    return None   # no per-device override → caller uses the catalog/default baud
 
 
 # ── reconcile ───────────────────────────────────────────────────────────────
@@ -117,17 +119,31 @@ def _slug(device):
     return hashlib.sha1(device.encode()).hexdigest()[:10]
 
 
+def _image_for(driver):
+    """generic → the passthrough image; driver:<name> → novaros/peripheral-<name>."""
+    if driver == "generic":
+        return IMAGE
+    if str(driver).startswith("driver:"):
+        return f"novaros/peripheral-{driver.split(':', 1)[1]}"
+    return None
+
+
 def desired(devices):
-    """container-name -> {device(full path), port, baud} for devices to bridge."""
+    """container-name -> {device, port, baud, image} for devices to auto-launch.
+    Eligible = passive serial devices that are generic OR a driver:<name> (Tier 3).
+    Actuated devices (gimbals/grippers) are NOT auto-launched — they need the
+    safety gate; Tier-1 'none'/'builtin:*' are owned elsewhere."""
     conf = read_conf()
-    gens = [d for d in devices
-            if d.get("driver") == "generic"
-            and d.get("safety") == "passive"
-            and d.get("bus") == "usb-serial"]
+    elig = [d for d in devices
+            if d.get("safety") == "passive"
+            and d.get("bus") == "usb-serial"
+            and _image_for(d.get("driver")) is not None]
     out = {}
-    for i, d in enumerate(sorted(gens, key=lambda z: z["device"])):
-        baud, _name = _override(d["device"], conf)
-        out[PREFIX + _slug(d["device"])] = {"device": d["device"], "port": BASE_PORT + i, "baud": baud}
+    for i, d in enumerate(sorted(elig, key=lambda z: z["device"])):
+        ov = _override(d["device"], conf)
+        baud = ov[0] if ov else d.get("baud", DEFAULT_BAUD)   # conf > catalog > default
+        out[PREFIX + _slug(d["device"])] = {"device": d["device"], "port": BASE_PORT + i,
+                                             "baud": baud, "image": _image_for(d["driver"])}
     return out
 
 
@@ -142,41 +158,40 @@ def plan(devices=None):
     return des, [n for n in des if n not in run], [n for n in run if n not in des]
 
 
-def _image_exists():
-    return _run(["docker", "image", "inspect", IMAGE]).returncode == 0
+def _image_exists(img=IMAGE):
+    return _run(["docker", "image", "inspect", img]).returncode == 0
 
 
-def _docker_run(name, device, port, baud):
+def _docker_run(name, device, port, baud, image=IMAGE):
     return _run(["docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
                  "--network", "host", "--device", f"{device}:{device}",
                  "-e", f"PERIPH_DEVICE={device}", "-e", f"PERIPH_PORT={port}",
-                 "-e", f"PERIPH_BAUD={baud}", "-e", f"PERIPH_NAME={name}", IMAGE])
+                 "-e", f"PERIPH_BAUD={baud}", "-e", f"PERIPH_NAME={name}", image])
 
 
 def apply():
     des, start, stop = plan()
-    if start and not _image_exists():
-        sys.stderr.write(f"peripheral_manager: image {IMAGE} missing — build it:\n"
-                         "  make build   (or scripts/install_peripheral_manager.sh)\n")
-        return des, [], stop
     for n in stop:
         print(f"stop  {n}")
         _run(["docker", "rm", "-f", n])
     for n in start:
         d = des[n]
-        print(f"start {n}  ({d['device']} @ {d['baud']} -> :{d['port']})")
-        _docker_run(n, d["device"], d["port"], d["baud"])
+        if not _image_exists(d["image"]):
+            print(f"skip  {n}: image {d['image']} missing (run 'make build')")
+            continue
+        print(f"start {n}  ({d['device']} @ {d['baud']} -> :{d['port']} via {d['image']})")
+        _docker_run(n, d["device"], d["port"], d["baud"], d["image"])
     return des, start, stop
 
 
-def bridge_one(device, baud=DEFAULT_BAUD, port=BASE_PORT, name=None):
-    if not _image_exists():
-        return {"ok": False, "error": f"image {IMAGE} missing — run 'make build'"}
+def bridge_one(device, baud=DEFAULT_BAUD, port=BASE_PORT, name=None, image=IMAGE):
+    if not _image_exists(image):
+        return {"ok": False, "error": f"image {image} missing — run 'make build'"}
     cname = name or _slug(device)
     if not cname.startswith(PREFIX):   # always periph-* so status/doctor track it
         cname = PREFIX + cname
     _run(["docker", "rm", "-f", cname])
-    r = _docker_run(cname, device, port, baud)
+    r = _docker_run(cname, device, port, baud, image)
     ok = r.returncode == 0
     return {"ok": ok, "container": cname, "port": port, "baud": baud,
             "error": (r.stderr.strip() if not ok else None)}

@@ -77,6 +77,16 @@ build: _check_disk
 	docker build -t novaros/peripheral-bridge:latest $(COMPOSE_PERIPH_DIR)
 	docker builder prune -f >/dev/null 2>&1 || true
 	@echo ""
+	@echo "[build] peripheral drivers (Tier-3, if any)..."
+	@for d in $(ROOT_DIR)/modules/peripheral_drivers/*/; do \
+	    name=$$(basename $$d); \
+	    [ "$$name" = "template" ] && continue; \
+	    [ -f "$$d/Dockerfile" ] || continue; \
+	    echo "[build]   driver: $$name"; \
+	    docker build -t novaros/peripheral-$$name "$$d" || exit 1; \
+	    docker builder prune -f >/dev/null 2>&1 || true; \
+	done
+	@echo ""
 	@echo "[build] done"
 
 # Internal: ensure at least 6 GB free before attempting a build.
