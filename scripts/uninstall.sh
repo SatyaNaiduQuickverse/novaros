@@ -17,6 +17,7 @@
 # Idempotent: safe to re-run; missing pieces are simply skipped.
 
 set -u
+case "${1:-}" in -h|--help) sed -n '2,20p' "$0"; exit 0 ;; esac
 [ "$(id -u)" -eq 0 ] || { echo "uninstall: must run as root (sudo)"; exit 1; }
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
