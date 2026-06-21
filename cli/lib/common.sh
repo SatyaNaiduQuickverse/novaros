@@ -59,8 +59,40 @@ http_code(){ curl -s -m 4 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null; }
 # Is a container running? prints running|<status>|absent
 container_state(){ docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null || echo absent; }
 
-# Run a (mutating) command, honouring --dry-run.
+# Run a (mutating) command, honouring --dry-run. The dry-run notice goes to the
+# controlling terminal (/dev/tty) so a caller's `>/dev/null 2>&1` on the real
+# command can't swallow it; falls back to stderr when there is no tty.
 run(){ # "$@" = command
-    if [ "$NOVA_DRYRUN" = 1 ]; then printf "${C_C}[dry-run]${C_N} %s\n" "$*" >&2; return 0; fi
+    if [ "$NOVA_DRYRUN" = 1 ]; then
+        { printf "${C_C}[dry-run]${C_N} %s\n" "$*" >/dev/tty; } 2>/dev/null \
+          || printf "[dry-run] %s\n" "$*" >&2
+        return 0
+    fi
     "$@"
+}
+
+# Detect a peripheral from a NOVA_PERIPHERALS registry row. Single source of
+# truth used by both `doctor` and `hw` so detection never drifts.
+# Row schema:  key|kind|<sig...>|enable_hint|fix_hint
+#   sigs = all fields after kind except the last two (enable_hint, fix_hint)
+# Sets globals: PD_KEY PD_KIND PD_STATUS(found|missing) PD_DETAIL PD_ENABLE PD_FIX
+periph_detect(){ # $1 = registry row
+    local row="$1" rest
+    IFS='|' read -r PD_KEY PD_KIND rest <<<"$row"
+    PD_ENABLE=$(printf '%s' "$rest" | awk -F'|' '{print $(NF-1)}')
+    PD_FIX=$(printf '%s' "$rest"   | awk -F'|' '{print $NF}')
+    local alts; alts=$(printf '%s' "$rest" | awk -F'|' '{for(i=1;i<=NF-2;i++) printf (i>1?"|":"") $i}')
+    local f
+    case "$PD_KIND" in
+        serial)  f=$(ls /dev/serial/by-id/ 2>/dev/null | grep -iE "$alts" | head -1)
+                 if [ -n "$f" ]; then PD_STATUS=found; PD_DETAIL="$f"; else PD_STATUS=missing; PD_DETAIL="not on USB"; fi ;;
+        v4l)     f=$(ls /dev/v4l/by-id/ 2>/dev/null | grep -iE "$alts" | head -1)
+                 if [ -n "$f" ]; then PD_STATUS=found; PD_DETAIL="$f"; else PD_STATUS=missing; PD_DETAIL="camera not found"; fi ;;
+        devnode) local node; node=$(printf '%s' "$rest" | awk -F'|' '{print $1}')
+                 if [ -e "$node" ]; then PD_STATUS=found; PD_DETAIL="$node present"; else PD_STATUS=missing; PD_DETAIL="$node absent"; fi ;;
+        mmcli)   if command -v mmcli >/dev/null && mmcli -L 2>/dev/null | grep -q '/Modem/'; then PD_STATUS=found; PD_DETAIL="modem registered"; else PD_STATUS=missing; PD_DETAIL="no modem"; fi ;;
+        drm)     if ls /sys/class/drm/ 2>/dev/null | grep -q 'Composite'; then PD_STATUS=found; PD_DETAIL="composite connector present"; else PD_STATUS=missing; PD_DETAIL="composite not active"; fi ;;
+        *)       PD_STATUS=missing; PD_DETAIL="unknown kind" ;;
+    esac
+    return 0
 }

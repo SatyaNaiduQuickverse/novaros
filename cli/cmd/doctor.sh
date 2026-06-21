@@ -104,29 +104,12 @@ ts=$(http_code "http://$NOVA_INTERNET_TAILSCALE_IP:$NOVA_WEB_PORT/")
 [ "$lc" = 200 ] && record PASS "web :$NOVA_WEB_PORT" "up (local)" || record FAIL "web :$NOVA_WEB_PORT" "HTTP $lc" "docker restart web-control"
 [ "$ts" = 200 ] && record PASS "web Tailscale" "reachable ($NOVA_INTERNET_TAILSCALE_IP)" || record WARN "web Tailscale" "HTTP $ts" "check tailscale up; control device on tailnet"
 
-# ── peripherals (from registry) ────────────────────────────────────────────
+# ── peripherals (from registry, via shared periph_detect) ──────────────────
 hdr "peripherals"
 for row in "${NOVA_PERIPHERALS[@]}"; do
-  IFS='|' read -r key kind rest <<<"$row"
-  case "$kind" in
-    serial)  sig="${rest%%|*}"; fixp="${rest##*|}"
-             # rest may carry multiple sigs + hint + fix; rebuild grep alt from non-last fields
-             alts=$(echo "$rest" | awk -F'|' '{for(i=1;i<=NF-2;i++) printf (i>1?"|":"") $i}')
-             found=$(ls /dev/serial/by-id/ 2>/dev/null | grep -iE "$alts" | head -1)
-             fix=$(echo "$rest" | awk -F'|' '{print $NF}')
-             [ -n "$found" ] && record PASS "periph:$key" "$found" || record WARN "periph:$key" "not on USB" "$fix" ;;
-    v4l)     alts=$(echo "$rest" | awk -F'|' '{for(i=1;i<=NF-2;i++) printf (i>1?"|":"") $i}')
-             fix=$(echo "$rest" | awk -F'|' '{print $NF}')
-             found=$(ls /dev/v4l/by-id/ 2>/dev/null | grep -iE "$alts" | head -1)
-             [ -n "$found" ] && record PASS "periph:$key" "$found" || record WARN "periph:$key" "camera not found" "$fix" ;;
-    devnode) node=$(echo "$rest" | awk -F'|' '{print $1}'); fix=$(echo "$rest" | awk -F'|' '{print $NF}')
-             [ -e "$node" ] && record PASS "periph:$key" "$node present" || record WARN "periph:$key" "$node absent" "$fix" ;;
-    mmcli)   fix=$(echo "$rest" | awk -F'|' '{print $NF}')
-             if command -v mmcli >/dev/null && mmcli -L 2>/dev/null | grep -q '/Modem/'; then record PASS "periph:$key" "modem registered"
-             else record WARN "periph:$key" "no modem" "$fix"; fi ;;
-    drm)     fix=$(echo "$rest" | awk -F'|' '{print $NF}')
-             ls /sys/class/drm/ 2>/dev/null | grep -q 'Composite' && record PASS "periph:$key" "composite connector present" || record WARN "periph:$key" "composite not active" "$fix" ;;
-  esac
+  periph_detect "$row"
+  if [ "$PD_STATUS" = found ]; then record PASS "periph:$PD_KEY" "$PD_DETAIL"
+  else record WARN "periph:$PD_KEY" "$PD_DETAIL" "$PD_FIX"; fi
 done
 
 # ── deep failure-map (field-learned) ───────────────────────────────────────

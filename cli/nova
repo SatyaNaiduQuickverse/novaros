@@ -33,12 +33,12 @@ ${C_B}EVERYDAY${C_N}
 
   nova doctor [--fix]      deep health check + remedies   ${C_C}(flagship)${C_N}
 
-${C_B}HARDWARE${C_N}      (planned this round)
+${C_B}HARDWARE${C_N}
   nova hw                  detect + status of every peripheral
   nova hw config           auto-set per-Pi device paths
   nova hw enable vision|vtx|cellular
 
-${C_B}RECOVER${C_N}       (planned this round)
+${C_B}RECOVER${C_N}
   nova fix mavros|esp|tx|modem|link
 
 ${C_B}EXAMPLES${C_N}
@@ -69,6 +69,8 @@ case "$CMD" in
   ""|help) usage; exit $NOVA_EX_OK ;;
 
   doctor)  exec bash "$NOVA_DIR/cmd/doctor.sh" "$@" ;;
+  hw)      exec bash "$NOVA_DIR/cmd/hw.sh"     "$@" ;;
+  fix)     exec bash "$NOVA_DIR/cmd/fix.sh"    "$@" ;;
 
   # lifecycle — thin wrappers over the Makefile (no behaviour change)
   status|ps) run make -C "$REPO" ps ;;
@@ -78,10 +80,10 @@ case "$CMD" in
   restart)   run make -C "$REPO" restart ;;
   logs)      run make -C "$REPO" logs ;;
 
-  # planned this round — explicit, honest stubs
-  hw|fix|fly|cal)
-    err "'nova $CMD' is planned but not built yet (this round: foundation + doctor + lifecycle)"
-    fix_hint "for now: doctor → 'nova doctor'; lifecycle → 'nova up|down|status|build|logs'"
+  # planned — explicit, honest stubs
+  fly|cal)
+    err "'nova $CMD' is planned but not built yet (next round: flight control + calibration)"
+    fix_hint "for now use the web UI / existing endpoints; available: doctor, hw, fix, lifecycle"
     exit $NOVA_EX_USAGE ;;
 
   *) err "unknown command: $CMD"; fix_hint "run 'nova help'"; exit $NOVA_EX_USAGE ;;

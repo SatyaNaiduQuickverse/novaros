@@ -45,11 +45,37 @@ no coverage drift.
   nova logs                tail logs                     (make logs)
   nova doctor [--fix]      deep health check + remedies  ★flagship★
 
-  nova hw ...              (planned) detect/config/enable peripherals
-  nova fix ...             (planned) one-command recoveries
+  nova hw [detect]         status of every peripheral (from registry)
+  nova hw config           auto-set per-Pi device paths (ESP serial, camera)
+  nova hw enable vision|vtx|cellular
+  nova fix mavros|esp|tx|modem|link    one-command recoveries
 ```
 
 Global flags: `--json` (machine output), `--quiet`, `--dry-run`.
+
+## hw
+
+`nova hw detect` walks the peripheral registry and reports each device
+(`found`/`missing`) with its config/enable hint; `--json` for automation. It
+also prints the raw `/dev/serial/by-id` + `/dev/v4l/by-id` inventory for
+reference. `nova hw config` re-runs `scripts/configure_hardware.sh` (auto-detect
+ESP serial + front camera, patch the per-Pi paths). `nova hw enable
+vision|vtx|cellular` wraps the existing enable-later scripts.
+
+## fix
+
+`nova fix <target>` runs the one-command recovery for a recurring failure mode.
+Safe, reversible actions run automatically; physical actions (replug,
+power-cycle, reboot) are always *instructed*, never performed. All targets honour
+`--dry-run`.
+
+```
+  nova fix mavros    reconnect MAVROS↔FC (POST /system/reconnect_mavros)
+  nova fix esp       ESP serial recovery + MAC-drift re-config + restart
+  nova fix tx        downlink-Tx boot-order recovery (guided power-cycle)
+  nova fix modem     cellular bearer/CFUN recovery (needs root)
+  nova fix link      reset the ELRS link (restart the RC keeper)
+```
 
 ## doctor
 
