@@ -57,6 +57,11 @@ ${C_B}CALIBRATE${C_N}     ${C_C}(disarmed only; motor test needs props off)${C_N
   nova cal gyro|level|baro|accel|compass
   nova cal motor <n>|motor-stop|reboot-fc
 
+${C_B}PERIPHERALS${C_N}   ${C_C}(connect anything — see docs/PERIPHERALS.md)${C_N}
+  nova peripheral list|detect|status|reconcile
+  nova payload servo|gripper|relay      actuate a payload (confirmed)
+  nova gimbal aim|roi|trigger           point a gimbal / trigger camera
+
 ${C_B}EXAMPLES${C_N}
   nova doctor                      # is everything healthy? what to fix?
   nova doctor --json | jq .        # machine-readable for automation
@@ -108,6 +113,8 @@ case "$CMD" in
   fix)     exec bash "$NOVA_DIR/cmd/fix.sh"    "$@" ;;
   fly)     exec bash "$NOVA_DIR/cmd/fly.sh"    "$@" ;;
   cal)     exec bash "$NOVA_DIR/cmd/cal.sh"    "$@" ;;
+  payload) exec bash "$NOVA_DIR/cmd/payload.sh" "$@" ;;
+  gimbal)  exec bash "$NOVA_DIR/cmd/gimbal.sh"  "$@" ;;
 
   # lifecycle — thin wrappers over the Makefile (no behaviour change)
   status|ps) run make -C "$REPO" ps ;;

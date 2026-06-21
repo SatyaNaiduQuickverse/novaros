@@ -1597,6 +1597,15 @@ MAV_CMD_DO_CANCEL_MAG_CAL = 42426
 MAV_CMD_ACCELCAL_VEHICLE_POS = 42429
 MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN = 246
 
+# Payload / gimbal / camera (generic peripheral control — see docs/PERIPHERALS.md)
+MAV_CMD_DO_SET_SERVO = 183       # p1=servo output (AUX) channel, p2=PWM
+MAV_CMD_DO_SET_RELAY = 181       # p1=relay instance, p2=0/1
+MAV_CMD_DO_GRIPPER = 211         # p1=instance, p2=action (0=release, 1=grab)
+MAV_CMD_DO_MOUNT_CONTROL = 205   # p1=pitch, p2=roll, p3=yaw, p7=mount mode
+MAV_CMD_DO_SET_ROI_LOCATION = 195  # p5=lat, p6=lon, p7=alt
+MAV_CMD_DO_DIGICAM_CONTROL = 203 # p5=1 → trigger shutter
+MAV_MOUNT_MODE_MAVLINK_TARGETING = 2
+
 # Accelerometer 6-position flow
 ACCEL_POSITIONS = [
     (1, "LEVEL",     "Place the drone flat on a level surface, right-side up."),
@@ -1738,6 +1747,97 @@ def calibration_motor_test_stop():
         dreq.param2 = 21196.0  # force magic
         _call_service(_command_client, dreq, timeout=2.0)
     return CalibrationResponse(success=True, message="Motor test stopped")
+
+
+# ─────────────────────────────────────────────────────────────
+# Generic peripheral control: payload / gimbal / camera.
+# Additive — these drive ArduPilot's reassignable outputs over MAVLink so the
+# CLI/UI can command gimbals, grippers, servos, relays and camera triggers
+# without per-device code. The FC must have the matching SERVOn_FUNCTION / mount
+# configured; if not, it simply rejects (reported back). See docs/PERIPHERALS.md.
+# Actuated payloads are gated client-side (nova payload/gimbal confirm()).
+# ─────────────────────────────────────────────────────────────
+
+class ServoRequest(BaseModel):
+    channel: int          # servo output (AUX) channel, 1..16
+    pwm: int              # microseconds, 800..2200
+
+class GripperRequest(BaseModel):
+    action: Literal["grab", "release"]
+    instance: int = 0
+
+class RelayRequest(BaseModel):
+    relay: int = 0
+    on: bool = True
+
+class GimbalRequest(BaseModel):
+    pitch_deg: float = 0.0
+    yaw_deg: float = 0.0
+    roll_deg: float = 0.0
+
+class RoiRequest(BaseModel):
+    lat: float
+    lon: float
+    alt: float = 0.0
+
+
+@app.post("/payload/servo", response_model=CalibrationResponse)
+def payload_servo(req: ServoRequest):
+    """Set a servo/PWM output (MAV_CMD_DO_SET_SERVO). The output must be assigned
+    a payload SERVOn_FUNCTION on the FC. Caller is responsible for safety."""
+    if not (1 <= req.channel <= 16):
+        raise HTTPException(status_code=422, detail="channel must be 1..16")
+    if not (800 <= req.pwm <= 2200):
+        raise HTTPException(status_code=422, detail="pwm must be 800..2200")
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_SET_SERVO, p1=req.channel, p2=req.pwm)
+    return _cal_response(result, f"servo ch{req.channel} → {req.pwm}us", "Servo command rejected")
+
+
+@app.post("/payload/gripper", response_model=CalibrationResponse)
+def payload_gripper(req: GripperRequest):
+    """Grab/release a gripper (MAV_CMD_DO_GRIPPER). Needs GRIP_ENABLE + a
+    SERVOn_FUNCTION=28 output on the FC."""
+    action = 1.0 if req.action == "grab" else 0.0
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_GRIPPER, p1=req.instance, p2=action)
+    return _cal_response(result, f"gripper {req.action}", "Gripper command rejected")
+
+
+@app.post("/payload/relay", response_model=CalibrationResponse)
+def payload_relay(req: RelayRequest):
+    """Switch a relay output (MAV_CMD_DO_SET_RELAY)."""
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_SET_RELAY, p1=req.relay, p2=(1.0 if req.on else 0.0))
+    return _cal_response(result, f"relay {req.relay} {'on' if req.on else 'off'}", "Relay command rejected")
+
+
+@app.post("/gimbal/aim", response_model=CalibrationResponse)
+def gimbal_aim(req: GimbalRequest):
+    """Point a gimbal in pitch/yaw/roll degrees (MAV_CMD_DO_MOUNT_CONTROL,
+    MAVLink targeting mode). Needs a mount configured on the FC."""
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_MOUNT_CONTROL,
+                                   p1=req.pitch_deg, p2=req.roll_deg, p3=req.yaw_deg,
+                                   p7=MAV_MOUNT_MODE_MAVLINK_TARGETING)
+    return _cal_response(result, f"gimbal aim pitch={req.pitch_deg} yaw={req.yaw_deg}", "Gimbal command rejected")
+
+
+@app.post("/gimbal/roi", response_model=CalibrationResponse)
+def gimbal_roi(req: RoiRequest):
+    """Point the gimbal at a GPS location (MAV_CMD_DO_SET_ROI_LOCATION)."""
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_SET_ROI_LOCATION, p5=req.lat, p6=req.lon, p7=req.alt)
+    return _cal_response(result, f"gimbal ROI {req.lat},{req.lon}", "ROI command rejected")
+
+
+@app.post("/camera/trigger", response_model=CalibrationResponse)
+def camera_trigger():
+    """Trigger a camera shutter (MAV_CMD_DO_DIGICAM_CONTROL). Needs a camera
+    trigger output / MAVLink camera configured on the FC."""
+    with _svc_lock:
+        result = _send_mav_command(MAV_CMD_DO_DIGICAM_CONTROL, p5=1)
+    return _cal_response(result, "camera triggered", "Camera trigger rejected")
 
 
 # --- One-click preflight calibrations ---
