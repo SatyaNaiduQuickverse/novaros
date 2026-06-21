@@ -95,7 +95,14 @@ periph_detect(){ # $1 = registry row
                  if [ -n "$f" ]; then PD_STATUS=found; PD_DETAIL="$f"; else PD_STATUS=missing; PD_DETAIL="camera not found"; fi ;;
         devnode) local node; node=$(printf '%s' "$rest" | awk -F'|' '{print $1}')
                  if [ -e "$node" ]; then PD_STATUS=found; PD_DETAIL="$node present"; else PD_STATUS=missing; PD_DETAIL="$node absent"; fi ;;
-        mmcli)   if command -v mmcli >/dev/null && mmcli -L 2>/dev/null | grep -q '/Modem/'; then PD_STATUS=found; PD_DETAIL="modem registered"; else PD_STATUS=missing; PD_DETAIL="no modem"; fi ;;
+        mmcli)   if command -v mmcli >/dev/null && mmcli -L 2>/dev/null | grep -q '/Modem/'; then
+                     local midx mstate mreason
+                     midx=$(mmcli -L 2>/dev/null | grep -oE '/Modem/[0-9]+' | grep -oE '[0-9]+$' | head -1)
+                     mstate=$(mmcli -m "$midx" 2>/dev/null  | sed -E 's/\x1b\[[0-9;]*m//g' | awk -F': *' '/[[:space:]]state:/{print $2; exit}')
+                     mreason=$(mmcli -m "$midx" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | awk -F': *' '/failed reason:/{print $2; exit}')
+                     if [ -n "$mreason" ]; then PD_STATUS=degraded; PD_DETAIL="present but ${mstate:-failed} ($mreason)"
+                     else PD_STATUS=found; PD_DETAIL="modem ${mstate:-registered}"; fi
+                 else PD_STATUS=missing; PD_DETAIL="no modem"; fi ;;
         drm)     if ls /sys/class/drm/ 2>/dev/null | grep -q 'Composite'; then PD_STATUS=found; PD_DETAIL="composite connector present"; else PD_STATUS=missing; PD_DETAIL="composite not active"; fi ;;
         *)       PD_STATUS=missing; PD_DETAIL="unknown kind" ;;
     esac
