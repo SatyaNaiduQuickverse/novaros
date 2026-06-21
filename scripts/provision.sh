@@ -111,6 +111,12 @@ if [ "$FAILED" = 0 ]; then
     if make up; then ok "stack up"; else err "make up failed"; FAILED=1; fi
 else warn "skipping 'make up' due to earlier failure"; fi
 
+# ── nova CLI on PATH ────────────────────────────────────────────────────────
+# Symlink the operator CLI so `nova ...` works system-wide (idempotent).
+if ln -sf "$REPO/cli/nova" /usr/local/bin/nova 2>/dev/null; then
+    ok "nova CLI installed → /usr/local/bin/nova (try: nova doctor)"
+else warn "could not symlink nova CLI (run: sudo ln -sf $REPO/cli/nova /usr/local/bin/nova)"; fi
+
 # ── done ───────────────────────────────────────────────────────────────────
 phase "summary"
 make ps 2>/dev/null || true
@@ -121,7 +127,7 @@ if [ "$FAILED" = 0 ]; then
     echo "  • Vision (Hailo) is built but opt-in: 'make up-with-vision' to start it (thermal)."
     echo "  • A reboot is recommended now: applies docker-group membership + boot config."
     echo "    The stack auto-restarts after reboot (restart: unless-stopped)."
-    echo "  • Health check any time: ./scripts/system_health.sh"
+    echo "  • Operator CLI: 'nova doctor' (health+remedies), 'nova hw detect', 'nova status'."
     if [ "$AUTO_REBOOT" = 1 ]; then warn "rebooting in 5s (--auto-reboot)"; sleep 5; reboot
     else echo ""; printf "  ${C}Reboot now? run: sudo reboot${N}\n"; fi
     exit 0
