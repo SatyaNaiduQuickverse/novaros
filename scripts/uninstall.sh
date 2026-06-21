@@ -55,6 +55,10 @@ done
 for c in drone-control pi-cam vision-detect web-control elrs-telemetry elrs-producers drone-bridge novaros-mongodb; do
   if docker inspect "$c" >/dev/null 2>&1; then docker rm -f "$c" >/dev/null 2>&1 && ok "removed container: $c"; fi
 done
+# peripheral passthrough bridges (periph-*)
+for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep '^periph-' || true); do
+  docker rm -f "$c" >/dev/null 2>&1 && ok "removed bridge: $c"
+done
 
 # ── 2. CLI symlinks ────────────────────────────────────────────────────────
 step "removing CLI entry points"
@@ -84,6 +88,11 @@ if [ "$DO_HOST" = 1 ]; then
   # udev ESP rule
   RULE=/etc/udev/rules.d/99-esp32-no-modemmanager.rules
   [ -f "$RULE" ] && { rm -f "$RULE"; udevadm control --reload-rules 2>/dev/null; ok "removed $RULE"; }
+  # peripheral hot-plug (udev rule + systemd unit)
+  PRULE=/etc/udev/rules.d/98-nova-peripherals.rules
+  PUNIT=/etc/systemd/system/nova-peripheral-reconcile.service
+  [ -f "$PRULE" ] && { rm -f "$PRULE"; udevadm control --reload-rules 2>/dev/null; ok "removed $PRULE"; }
+  [ -f "$PUNIT" ] && { rm -f "$PUNIT"; systemctl daemon-reload 2>/dev/null; ok "removed $PUNIT"; }
   # cellular NM profile(s) (type gsm)
   if command -v nmcli >/dev/null; then
     gsm=$(nmcli -t -f NAME,TYPE connection show 2>/dev/null | awk -F: '$2=="gsm"{print $1}')
