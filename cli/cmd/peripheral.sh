@@ -13,6 +13,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/common.sh"
 . "$HERE/../lib/registry.sh"
+REPO="$(cd "$HERE/../.." && pwd)"
 
 # Match a by-id name against one catalog row's comma-alt 'match' field.
 # Returns 0 on hit. '.*' always hits (the generic catch-all).
@@ -92,10 +93,21 @@ case "$sub" in
     ;;
 
   status)
-    hdr "peripheral drivers"
-    warn "driver manager not built yet (task PERIPH-1.3) — Tier-1 devices run via existing services; see 'nova doctor'"
+    hdr "peripheral bridges (running drivers)"
+    run python3 "$REPO/scripts/peripheral_manager.py" status
     ;;
 
-  -h|--help) echo "usage: nova peripheral list|detect|status"; exit $NOVA_EX_OK ;;
-  *) err "unknown 'nova peripheral' subcommand: $sub"; fix_hint "list | detect | status"; exit $NOVA_EX_USAGE ;;
+  plan)
+    hdr "peripheral reconcile — PLAN (no changes)"
+    say "what auto-bridging would start/stop for the currently plugged devices:"
+    run python3 "$REPO/scripts/peripheral_manager.py" plan
+    ;;
+
+  reconcile|apply)
+    hdr "peripheral reconcile — APPLY"
+    run python3 "$REPO/scripts/peripheral_manager.py" apply
+    ;;
+
+  -h|--help) echo "usage: nova peripheral list|detect|status|plan|reconcile"; exit $NOVA_EX_OK ;;
+  *) err "unknown 'nova peripheral' subcommand: $sub"; fix_hint "list | detect | status | plan | reconcile"; exit $NOVA_EX_USAGE ;;
 esac
