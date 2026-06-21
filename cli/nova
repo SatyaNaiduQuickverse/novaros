@@ -47,6 +47,7 @@ ${C_B}RECOVER${C_N}
 
 ${C_B}FLIGHT${C_N}        ${C_C}(commands a real aircraft — arm/rtl confirm; --yes to skip)${C_N}
   nova fly telem           state / battery / GPS readout (read-only)
+  nova fly rc              RC channels decoded by the FC (read-only)
   nova fly mode <name>     set flight mode
   nova fly arm|disarm      arm (confirmed) / graceful disarm
   nova fly land|rtl|kill   LAND / RTL (confirmed) / EMERGENCY force-disarm

@@ -51,6 +51,24 @@ case "$sub" in
     fi
     ;;
 
+  rc)
+    # RC channels as decoded by the FC (CRSF/SBUS/PPM/etc auto-detected there).
+    if ! require_api && [ "$NOVA_DRYRUN" != 1 ]; then exit $NOVA_EX_UNAVAIL; fi
+    if [ "$NOVA_JSON" = 1 ]; then
+      curl -s -m "$NOVA_HTTP_TIMEOUT" "$DC/telemetry/rc_in" 2>/dev/null; echo
+    else
+      hdr "RC input (decoded by the flight controller)"
+      n=$(jget "$DC/telemetry/rc_in" "len(d['channels'])")
+      if [ "${n:-0}" -gt 0 ]; then
+        jget "$DC/telemetry/rc_in" "chr(10).join(f'  ch{i+1:<2} {v} us' for i,v in enumerate(d['channels']))"
+        ok "$n channels live"
+      else
+        warn "no RC channels — no receiver feeding the FC (or no RF link)"
+        fix_hint "wire the receiver to the Cube (CRSF/SBUS/PPM auto-detect); SBUS needs an inverter. See docs/PERIPHERALS.md"
+      fi
+    fi
+    ;;
+
   mode)
     m="${1:-}"; [ $# -gt 0 ] && shift || true
     [ -z "$m" ] && { err "usage: nova fly mode <name>"; fix_hint "modes: $MODES"; exit $NOVA_EX_USAGE; }
@@ -99,7 +117,7 @@ case "$sub" in
     ;;
 
   -h|--help)
-    echo "usage: nova fly telem|mode <name>|arm|disarm|land|rtl|kill"
+    echo "usage: nova fly telem|rc|mode <name>|arm|disarm|land|rtl|kill"
     echo "modes: $MODES"; exit $NOVA_EX_OK ;;
-  *) err "unknown 'nova fly' subcommand: $sub"; fix_hint "telem | mode | arm | disarm | land | rtl | kill"; exit $NOVA_EX_USAGE ;;
+  *) err "unknown 'nova fly' subcommand: $sub"; fix_hint "telem | rc | mode | arm | disarm | land | rtl | kill"; exit $NOVA_EX_USAGE ;;
 esac
