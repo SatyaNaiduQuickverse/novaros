@@ -1,0 +1,19 @@
+# mTLS terminator for the drone control API (Phase 2B-#3).
+# Separate compose — NOT part of `make up`, so prod stays plain :8080 until the
+# coordinated cutover. Gated behind DRONE_MTLS (default 0 = idle).
+#
+# Cutover (lockstep with the groundpi forwarder + apps switching to https:8443):
+#   cd modules/mtls_terminator && DRONE_MTLS=1 docker compose up -d
+# Rollback:
+#   cd modules/mtls_terminator && docker compose down
+services:
+  mtls-terminator:
+    build: .
+    image: novaros/mtls-terminator:latest
+    container_name: mtls-terminator
+    network_mode: host                 # bind :8443, reach drone-control on 127.0.0.1:8080
+    restart: unless-stopped
+    environment:
+      DRONE_MTLS: "${DRONE_MTLS:-0}"    # 1 = terminate mTLS on :8443; else idle
+    volumes:
+      - /etc/drone/tls:/etc/drone/tls:ro   # ca.crt + server.crt + server.key (0600)
