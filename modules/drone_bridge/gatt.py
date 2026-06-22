@@ -275,12 +275,19 @@ class Advertisement(ServiceInterface):
         local_name: str,
         service_uuids: list[str],
         adv_type: str = "peripheral",
+        min_interval_ms: int = 100,
+        max_interval_ms: int = 150,
     ):
         super().__init__("org.bluez.LEAdvertisement1")
         self._type = adv_type
         self._local_name = local_name
         self._service_uuids = service_uuids
         self._released = False
+        # Advertise fast + continuously so a central reliably catches the advert
+        # window and the LE connection lands (BlueZ's default interval ~1.28 s is
+        # too slow → intermittent discovery + connection-abort-by-local).
+        self._min_interval_ms = min_interval_ms
+        self._max_interval_ms = max_interval_ms
 
     @dbus_property(access=PropertyAccess.READ)
     def Type(self) -> "s":  # noqa: N802
@@ -293,6 +300,16 @@ class Advertisement(ServiceInterface):
     @dbus_property(access=PropertyAccess.READ)
     def ServiceUUIDs(self) -> "as":  # noqa: N802
         return self._service_uuids
+
+    # MinInterval/MaxInterval in milliseconds (BlueZ ≥5.54). Keeps the advert
+    # frequent so centrals discover + connect reliably.
+    @dbus_property(access=PropertyAccess.READ)
+    def MinInterval(self) -> "u":  # noqa: N802
+        return self._min_interval_ms
+
+    @dbus_property(access=PropertyAccess.READ)
+    def MaxInterval(self) -> "u":  # noqa: N802
+        return self._max_interval_ms
 
     @method()
     def Release(self):  # noqa: N802

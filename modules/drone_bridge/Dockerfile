@@ -22,7 +22,9 @@ RUN pip install --no-cache-dir \
         flask==3.0.3 \
         httpx==0.27.2 \
         websockets==13.1 \
-        dbus-fast==2.24.4
+        dbus-fast==2.24.4 \
+        cryptography==43.0.0 \
+        dissononce==0.34.3
 
 WORKDIR /app
 COPY . /app/drone_bridge

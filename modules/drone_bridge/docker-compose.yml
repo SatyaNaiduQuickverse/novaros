@@ -30,6 +30,9 @@ services:
       # Some BlueZ versions also need access to /sys/class/bluetooth
       # for adapter discovery; harmless to mount even if unused.
       - /sys/class/bluetooth:/sys/class/bluetooth
+      # NSC static key + pinned peers (Phase 2B-#2). Read-only. Harmless when
+      # DRONE_BLE_SECURE is off (the path is simply unused).
+      - /etc/drone/nsc:/etc/drone/nsc:ro
 
     environment:
       DRONE_API:    http://127.0.0.1:8080      # drone-control FastAPI
@@ -47,5 +50,12 @@ services:
       ENABLE_BLE:        "1"
       ENABLE_TRANSLATOR: "1"
       LOG_LEVEL:         INFO
+      # Phase 2B-#2: NSC secure channel on the BLE RPC link. Cutover DONE
+      # 2026-06-23 — posture is SECURE-ON on both ends, so default = 1 (persists
+      # across recreate/reboot; the groundpi stays secure too). Roll back in
+      # lockstep with the groundpi via:  DRONE_BLE_SECURE=0 docker compose up -d
+      DRONE_BLE_SECURE:  "${DRONE_BLE_SECURE:-1}"
+      DRONE_NSC_KEY:     /etc/drone/nsc/drone.key
+      DRONE_NSC_PEERS:   /etc/drone/nsc/peers
 
     restart: unless-stopped

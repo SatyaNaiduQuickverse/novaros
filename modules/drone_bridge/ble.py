@@ -46,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import Optional
 
 import httpx
@@ -123,6 +124,15 @@ class BleServer:
         # stays side-effect free for tests.
         self._health: Optional[services.ServiceHealth] = None
 
+        # NSC secure channel (Phase 2B-#2). OFF unless DRONE_BLE_SECURE + keys.
+        # When off, the plaintext path below is byte-for-byte unchanged.
+        self._secure_enabled = False
+        self._secure_rpc = None
+        self._drone_priv: Optional[bytes] = None
+        self._groundpi_pub: Optional[bytes] = None
+        self._session = None            # secure_rpc.SecureBleSession | None
+        self._session_task: Optional[asyncio.Task] = None
+
     # ----------------------------------------------------------------- start
 
     async def start(self) -> None:
@@ -145,6 +155,8 @@ class BleServer:
             timeout=adapters.DEFAULT_TIMEOUT,
             transport=httpx.AsyncHTTPTransport(retries=0),
         )
+
+        self._load_secure_config()
 
         try:
             self._bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -196,6 +208,33 @@ class BleServer:
                                 "for up to %.0fs", self.startup_retry_s)
                 await asyncio.sleep(2.0)
 
+    def _load_secure_config(self) -> None:
+        """Decide plaintext vs NSC-secure for this run. Gated on DRONE_BLE_SECURE
+        AND readable pinned keys. Imports nova_sec LAZILY so the plaintext path
+        carries no crypto dependency. Any problem → stay plaintext (logged)."""
+        flag = os.environ.get("DRONE_BLE_SECURE", "") not in ("", "0", "false", "False")
+        if not flag:
+            log.info("BLE secure channel OFF (DRONE_BLE_SECURE unset) — plaintext path")
+            return
+        key_path   = os.environ.get("DRONE_NSC_KEY",   "/etc/drone/nsc/drone.key")
+        peers_path = os.environ.get("DRONE_NSC_PEERS", "/etc/drone/nsc/peers")
+        try:
+            from . import secure_rpc
+            from .nova_sec import keys as nsc_keys, PeerRegistry
+            self._secure_rpc   = secure_rpc
+            self._drone_priv   = nsc_keys.load_private(key_path)
+            self._groundpi_pub = PeerRegistry.load(peers_path).get("groundpi")
+            self._secure_enabled = True
+            log.warning("BLE secure channel ON — NSC responder, pinned groundpi; "
+                        "plaintext writes from any non-handshaking central are rejected")
+            if self._health is not None:
+                self._health.extra["secure"] = True
+        except Exception as e:
+            log.error("DRONE_BLE_SECURE set but keys/deps unavailable (%s: %s) — "
+                      "staying PLAINTEXT (provision keys / install nova_sec to enable)",
+                      type(e).__name__, e)
+            self._secure_enabled = False
+
     def _build_gatt_tree(self) -> None:
         """Construct the GATT objects (no DBus interaction yet)."""
         self._app = gatt.GattApplication()
@@ -209,9 +248,11 @@ class BleServer:
             write_cb=self._on_request_bytes,
         )
 
+        # Secure mode drops the `read` flag (no cached-response read surface);
+        # ciphertext-only notify. Plaintext mode keeps the original flags.
         self._char_response = gatt.GattCharacteristic(
             uuid=CHAR_RESPONSE_UUID,
-            flags=["read", "notify"],
+            flags=["notify"] if self._secure_enabled else ["read", "notify"],
             service_path=gatt.SERVICE_PATH,
         )
 
@@ -368,6 +409,15 @@ class BleServer:
                         log.info("watchdog: dropping %d in-flight fragment buffer(s)",
                                  self._reassembler.pending)
                         self._reassembler.clear()
+                    # Central disconnected → tear down any secure session so the
+                    # next central starts a fresh handshake (fail-closed default).
+                    if self._adv_registered and self._session is not None:
+                        log.info("watchdog: central disconnected — closing NSC session")
+                        await self._session.close()
+                        if self._session_task is not None:
+                            self._session_task.cancel()
+                        self._session = None
+                        self._session_task = None
                     continue
 
                 # 2) Cross-check with BlueZ's own ActiveInstances counter.
@@ -423,6 +473,13 @@ class BleServer:
         Errors here MUST NOT propagate back into the DBus method
         handler — they would surface to BlueZ as a generic GATT error
         with no actionable info for the central."""
+        # Secure mode: every write is ciphertext for the NSC session. A central
+        # that doesn't complete the Noise_KK handshake with the pinned groundpi
+        # key gets nothing — bytes never reach the RPC handler (fail-closed).
+        if self._secure_enabled:
+            await self._feed_secure(raw)
+            return
+
         try:
             req = self._reassembler.feed(raw)
         except ValueError as e:
@@ -453,6 +510,35 @@ class BleServer:
                     is_error=True,
                 )
             await self._send_response(rsp)
+
+    async def _feed_secure(self, raw: bytes) -> None:
+        """Route a CHAR_REQUEST write into the NSC responder session, creating a
+        fresh session per central connection. The session runs the handshake,
+        then decrypts → reframes whole requests → self._dispatch (UNCHANGED) →
+        encrypts whole responses out via notifications."""
+        s = self._session
+        if s is None or not s.alive:
+            if self._session_task is not None:
+                self._session_task.cancel()
+            self._session = self._secure_rpc.SecureBleSession(
+                drone_private_raw=self._drone_priv,
+                groundpi_public_raw=self._groundpi_pub,
+                send_fragment=self._notify_fragment,
+                dispatch=self._dispatch,
+                frag_size=self.mtu - rpc.ATT_OVERHEAD_BYTES,
+            )
+            self._session_task = asyncio.create_task(
+                self._session.run(), name="ble-nsc-session",
+            )
+            s = self._session
+        s.feed(raw)
+
+    async def _notify_fragment(self, frag: bytes) -> None:
+        """Send one ciphertext fragment as an ATT notification (paced)."""
+        if self._char_response is None:
+            return
+        self._char_response.update_value(frag)
+        await asyncio.sleep(self._fragment_pace)
 
     async def _dispatch(self, req: rpc.RpcRequest) -> rpc.RpcResponse:
         # Fast-path: /telemetry/digest is satisfied entirely from the

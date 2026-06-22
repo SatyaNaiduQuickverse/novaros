@@ -1,0 +1,22 @@
+{
+  "_comment": "Nova Secure Channel primitive KATs. Kotlin/drone impls MUST reproduce these exactly.",
+  "x25519_public_from_private": [
+    {
+      "private_hex": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+      "public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+    },
+    {
+      "private_hex": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+      "public_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
+    }
+  ],
+  "chacha20poly1305_rfc8439_2_8_2": {
+    "key_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+    "nonce_hex": "070000004041424344454647",
+    "ad_hex": "50515253c0c1c2c3c4c5c6c7",
+    "plaintext_utf8": "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
+    "ciphertext_and_tag_hex": "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
+  },
+  "prologue_ascii": "Nova Secure Channel v1 / Noise_KK_25519_ChaChaPoly_BLAKE2s",
+  "suite": "Noise_KK_25519_ChaChaPoly_BLAKE2s"
+}
