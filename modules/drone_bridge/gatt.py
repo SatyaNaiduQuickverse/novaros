@@ -277,12 +277,17 @@ class Advertisement(ServiceInterface):
         adv_type: str = "peripheral",
         min_interval_ms: int = 100,
         max_interval_ms: int = 150,
+        on_release: Optional[Callable[[], None]] = None,
     ):
         super().__init__("org.bluez.LEAdvertisement1")
         self._type = adv_type
         self._local_name = local_name
         self._service_uuids = service_uuids
         self._released = False
+        # Fired on Release() — BlueZ calls Release the moment a central connects
+        # (advertising stops during a connection). Used as the per-connection
+        # signal to reset the secure session (fresh keys/nonces each connect).
+        self._on_release = on_release
         # Advertise fast + continuously so a central reliably catches the advert
         # window and the LE connection lands (BlueZ's default interval ~1.28 s is
         # too slow → intermittent discovery + connection-abort-by-local).
@@ -319,6 +324,11 @@ class Advertisement(ServiceInterface):
         # BleServer when the central disconnects.
         self._released = True
         log.info("advertisement released by BlueZ (central connected, or unregister)")
+        if self._on_release is not None:
+            try:
+                self._on_release()
+            except Exception:
+                log.exception("on_release callback raised")
 
     @property
     def released(self) -> bool:

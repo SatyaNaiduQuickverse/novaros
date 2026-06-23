@@ -268,6 +268,11 @@ class BleServer:
         self._advertisement = gatt.Advertisement(
             local_name=self.adv_name,
             service_uuids=[SERVICE_UUID],
+            # Release fires when a central connects → reset the NSC session so
+            # every BLE connection gets a fresh handshake (keys/nonces from 0).
+            # Without this a fast reconnect reuses stale transport cipher state
+            # and the first record fails auth (fail-closed cycle).
+            on_release=self._on_central_connect,
         )
 
     def _export_objects(self) -> None:
@@ -510,6 +515,26 @@ class BleServer:
                     is_error=True,
                 )
             await self._send_response(rsp)
+
+    def _reset_secure_session(self, reason: str) -> None:
+        """Discard the current NSC session so the next central connection starts
+        a brand-new handshake (fresh split keys, nonce counters from 0). Bound to
+        the BLE connection lifecycle (Advertisement.Release = central connected),
+        which fires reliably per connection — including after a hard RF drop where
+        no clean disconnect arrives. Mirrors the groundpi creating a fresh
+        NovaSecureChannel(initiator) per connect."""
+        if self._session is not None or self._session_task is not None:
+            log.info("BLE NSC session reset (%s)", reason)
+        if self._session_task is not None:
+            self._session_task.cancel()
+            self._session_task = None
+        self._session = None
+
+    def _on_central_connect(self) -> None:
+        """Advertisement.Release callback — a central (re)connected. Drop any
+        stale secure session; the first WriteValue then builds a fresh one."""
+        if self._secure_enabled:
+            self._reset_secure_session("central connected")
 
     async def _feed_secure(self, raw: bytes) -> None:
         """Route a CHAR_REQUEST write into the NSC responder session, creating a
