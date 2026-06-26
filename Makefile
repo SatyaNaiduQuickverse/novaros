@@ -35,7 +35,7 @@ COMPOSE_PERIPH_DIR  := $(ROOT_DIR)/modules/peripheral_bridge
 ROS2_PROD_SERVICES := drone web
 ROS2_VISION_SERVICE := vision
 
-.PHONY: help build up up-with-vision down restart ps logs verify clean prune
+.PHONY: help build up up-with-vision down restart ps logs verify clean prune scan sbom
 
 help:
 	@echo "NovaROS deployment targets:"
@@ -50,6 +50,8 @@ help:
 	@echo "  make logs            Tail logs across all services (Ctrl-C to exit)"
 	@echo "  make clean           Remove stopped containers"
 	@echo "  make prune           Remove unused images + builder cache (frees disk)"
+	@echo "  make scan            CVE-scan built images (trivy; fail on HIGH/CRITICAL)"
+	@echo "  make sbom            Emit SPDX SBOMs for built images (syft)"
 	@echo ""
 	@echo "One-command fresh-Pi deploy:  make verify && make build && make up"
 
@@ -88,6 +90,34 @@ build: _check_disk
 	done
 	@echo ""
 	@echo "[build] done"
+
+# SEC supply-chain: scan built images for known CVEs (fail on HIGH/CRITICAL) and
+# emit SBOMs. Requires trivy + syft on the build host (not the drone runtime):
+#   trivy: https://github.com/aquasecurity/trivy   syft: https://github.com/anchore/syft
+# Gracefully no-ops with guidance if a tool is absent, so it never blocks a build.
+NOVA_IMAGES = novaros/drone-bridge:latest novaros/mtls-terminator:latest \
+              novaros/elrs-telemetry:latest novaros/peripheral-bridge:latest \
+              ros2-drone:latest
+
+scan:
+	@if ! command -v trivy >/dev/null 2>&1; then \
+	    echo "[scan] trivy not installed — see target comment"; exit 0; fi; \
+	for img in $(NOVA_IMAGES); do \
+	    echo "[scan] $$img"; \
+	    trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress $$img || exit 1; \
+	done; \
+	echo "[scan] no HIGH/CRITICAL vulns"
+
+sbom:
+	@if ! command -v syft >/dev/null 2>&1; then \
+	    echo "[sbom] syft not installed — see target comment"; exit 0; fi; \
+	mkdir -p $(ROOT_DIR)/sbom; \
+	for img in $(NOVA_IMAGES); do \
+	    out=$(ROOT_DIR)/sbom/$$(echo $$img | tr '/:' '__').spdx.json; \
+	    echo "[sbom] $$img -> $$out"; \
+	    syft $$img -o spdx-json > $$out || exit 1; \
+	done; \
+	echo "[sbom] written to $(ROOT_DIR)/sbom/"
 
 # Internal: ensure at least 6 GB free before attempting a build.
 # The ros2 stack alone needs ~5 GB peak; we want headroom.
