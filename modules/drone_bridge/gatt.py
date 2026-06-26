@@ -202,6 +202,14 @@ class GattCharacteristic(ServiceInterface):
         # appropriate for the declared property signature ('ay' here).
         self.emit_properties_changed({"Value": bytes(new_value)})
 
+    def reset_value(self) -> None:
+        """Drop the cached characteristic value WITHOUT emitting a notification.
+        Called on NSC session teardown: BlueZ seeds a notify char's value from a
+        connect-time ReadValue, so a leftover ciphertext fragment from a dead
+        session would otherwise be served to the next central and fail the fresh
+        session's AEAD (record authentication failed → reconnect loop)."""
+        self._value = bytearray()
+
     @property
     def notifying(self) -> bool:
         """Read-only Python view of the subscription state. Use this to

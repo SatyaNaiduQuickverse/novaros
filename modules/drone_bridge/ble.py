@@ -163,6 +163,7 @@ class BleServer:
             log.info("connected to system DBus")
 
             await self._subscribe_disconnects()
+            await self._disconnect_stale_centrals()
 
             self._build_gatt_tree()
             self._export_objects()
@@ -416,10 +417,7 @@ class BleServer:
                     if self._adv_registered and self._session is not None:
                         log.info("watchdog: central disconnected — closing NSC session")
                         await self._session.close()
-                        if self._session_task is not None:
-                            self._session_task.cancel()
-                        self._session = None
-                        self._session_task = None
+                        self._reset_secure_session("watchdog: central disconnected")
                     continue
 
                 # 2) Cross-check with BlueZ's own ActiveInstances counter.
@@ -525,6 +523,42 @@ class BleServer:
             self._session_task.cancel()
             self._session_task = None
         self._session = None
+        # Drop any cached ciphertext fragment so the next central's connect-time
+        # ReadValue seed can't replay a dead session's record into the fresh one.
+        if self._char_response is not None:
+            self._char_response.reset_value()
+
+    async def _disconnect_stale_centrals(self) -> None:
+        """On startup, drop any central BlueZ still thinks is connected. A soft
+        drone-bridge restart leaves the ACL up on the peer, so Connected→false
+        never fires and the new responder would inherit a half-open link with no
+        session (peer writes fail forever, no re-handshake). Forcing Disconnect()
+        makes the central observe the drop and reconnect, so the responder always
+        starts from a fresh per-connection session. Best-effort; never fatal."""
+        if self._bus is None:
+            return
+        try:
+            intro = await self._bus.introspect(BLUEZ_BUS, "/")
+            root = self._bus.get_proxy_object(BLUEZ_BUS, "/", intro)
+            omgr = root.get_interface("org.freedesktop.DBus.ObjectManager")
+            objects = await omgr.call_get_managed_objects()
+        except Exception:
+            log.exception("startup self-heal: could not enumerate BlueZ objects")
+            return
+        for path, ifaces in objects.items():
+            dev = ifaces.get("org.bluez.Device1")
+            if dev is None or not path.startswith(ADAPTER_PATH + "/dev_"):
+                continue
+            connected = dev.get("Connected")
+            if connected is None or connected.value is not True:
+                continue
+            try:
+                di = await self._bus.introspect(BLUEZ_BUS, path)
+                dp = self._bus.get_proxy_object(BLUEZ_BUS, path, di)
+                await dp.get_interface("org.bluez.Device1").call_disconnect()
+                log.info("startup self-heal: disconnected stale central %s", path)
+            except Exception:
+                log.exception("startup self-heal: Disconnect() failed for %s", path)
 
     async def _subscribe_disconnects(self) -> None:
         """Ask BlueZ to deliver Device1 PropertiesChanged signals so we can tear
