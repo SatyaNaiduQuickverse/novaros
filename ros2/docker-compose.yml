@@ -74,7 +74,13 @@ services:
     network_mode: host
     volumes:
       - ../web:/app:ro
+      - /etc/drone/web:/etc/drone/web:ro   # per-device API token (SEC B1)
     working_dir: /app
+    environment:
+      # Enforce bearer auth on /api & /vision (SEC B1 / closes C1). The dashboard
+      # JS attaches the token automatically; operator pastes it once. Unset this
+      # (or remove the mount) to roll back to dual-mode-off.
+      WEB_AUTH_TOKEN_FILE: /etc/drone/web/api.token
     command: >
       bash -c "pip install --no-cache-dir flask requests -q &&
       python3 app.py"
