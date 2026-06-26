@@ -23,10 +23,23 @@ failsafe). Un-authenticated bytes are never surfaced.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
+import os
 from typing import Protocol
 
 from .channel import HandshakeReader, NovaSecureChannel, RecordReader
 from .errors import NotEstablishedError
+
+_log = logging.getLogger("drone_bridge.nova_sec.secure_stream")
+# Bench-only interop diagnostics for the B5 v2 PQ exchange (NOVA_PQ_DEBUG=1).
+# Logs the transcript hash + sha256 prefixes of the split keys / PQ records so
+# both impls can be byte-diffed without dumping raw key material.
+_PQ_DEBUG = os.environ.get("NOVA_PQ_DEBUG", "") not in ("", "0", "false", "False")
+
+
+def _hp(b) -> str:
+    return hashlib.sha256(bytes(b)).hexdigest()[:16] if b else "none"
 
 
 class AsyncByteTransport(Protocol):
@@ -116,15 +129,29 @@ class SecureStream:
         — any failure is fail-closed (DecryptError/HandshakeError propagate)."""
         from . import pq
         from .errors import DecryptError
+        ch = self._ch
+        if _PQ_DEBUG:
+            _log.warning("PQ-DBG role=%s h_noise=%s ksend=%s/n%s krecv=%s/n%s",
+                         "init" if ch.is_initiator else "resp",
+                         (ch.handshake_hash or b"").hex(),
+                         _hp(getattr(ch._cs_send, "_key", None)),
+                         getattr(ch._cs_send, "_nonce", "?"),
+                         _hp(getattr(ch._cs_recv, "_key", None)),
+                         getattr(ch._cs_recv, "_nonce", "?"))
         if self._ch.is_initiator:
             priv = pq.mlkem_generate()
-            await self.write(pq.mlkem_public_bytes(priv))         # MLKEM_PUBKEY (1568B)
+            pub_raw = pq.mlkem_public_bytes(priv)
+            await self.write(pub_raw)                             # MLKEM_PUBKEY (1568B)
             ct = await self._read_exact(pq.MLKEM_CT_LEN)          # MLKEM_CT (1568B)
             ss = pq.mlkem_decapsulate(priv, ct)
+            if _PQ_DEBUG:
+                _log.warning("PQ-DBG init pubkey=%s ct=%s ss=%s", _hp(pub_raw), _hp(ct), _hp(ss))
         else:
             peer_pub = await self._read_exact(pq.MLKEM_PUBKEY_LEN)
             ct, ss = pq.mlkem_encapsulate(peer_pub)
             await self.write(ct)
+            if _PQ_DEBUG:
+                _log.warning("PQ-DBG resp pubkey=%s ct=%s ss=%s", _hp(peer_pub), _hp(ct), _hp(ss))
         self._ch.pq_rekey(ss)                                     # rekey both directions
         await self.write(pq.PQ_CONFIRM)                           # under k' (new keys)
         peer_confirm = await self._read_exact(len(pq.PQ_CONFIRM))
