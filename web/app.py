@@ -24,6 +24,17 @@ VISION = "http://localhost:8081"
 # lockstep with the tablet/app config (see HARDENING_LOG B1). Constant-time
 # compare; the page shell ("/") stays open so the UI can load and prompt.
 WEB_AUTH_TOKEN = os.environ.get("WEB_AUTH_TOKEN", "").strip()
+# Fleet provisioning: prefer a per-device token file (0600, generated at
+# provisioning) over an inline env var. Unreadable/absent file → stays empty →
+# dual-mode OFF (tablet unaffected). Enforcement turns on only once the file is
+# mounted + the tablet is updated to send the token (HARDENING_LOG B1 cutover).
+_token_file = os.environ.get("WEB_AUTH_TOKEN_FILE", "").strip()
+if not WEB_AUTH_TOKEN and _token_file:
+    try:
+        with open(_token_file) as _tf:
+            WEB_AUTH_TOKEN = _tf.read().strip()
+    except OSError:
+        pass
 _PROTECTED_PREFIXES = ("/api/", "/vision")
 
 

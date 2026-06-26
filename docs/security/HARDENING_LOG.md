@@ -28,6 +28,34 @@ canary (this Pi: FC connected, disarmed, props off) before any fleet rollout.
 | A4 | web-control **optional bearer auth** on `/api/*` (env `WEB_AUTH_TOKEN`, **dual-mode**: unset = current behavior, tablet unaffected) | `web/app.py` | ✅ | unset → /api works · set → 401 w/o token, 200 w/ token |
 | A5 | drone-bridge `:5004` debug HTTP default bind → `127.0.0.1` (read-only debug) + secrets hygiene (`chmod 600 .git/config`, `.gitignore *.env`) | `modules/drone_bridge/main.py`, `.gitignore` | ✅ | debug reachable on loopback · off-box refused |
 
+## B1/B2 cutover runbook (drone-side READY; flip is lockstep with the tablet)
+
+Drone-side is prepared and non-breaking: web-control reads `WEB_AUTH_TOKEN_FILE`
+(else `WEB_AUTH_TOKEN`), token provisioned at `/etc/drone/web/api.token` (0600).
+Prod stays **dual-mode OFF** until the file is mounted **and** the tablet sends
+the token — so nothing breaks until both sides move together.
+
+**Validated drone-side (2026-06-27):** file-driven load → no-token 401 / good-token
+200 / UI shell 200; with nothing mounted, `/api/modes` stays 200 (tablet unaffected).
+
+Cutover steps (do together):
+1. Ground/tablet: read the token — `sudo cat /etc/drone/web/api.token` — and make
+   the tablet/app send it on every `/api/*` + `/vision*` request as
+   `X-Auth-Token: <token>` (or `Authorization: Bearer <token>`).
+2. Drone: in `ros2/docker-compose.yml` web-control add
+   `volumes: - /etc/drone/web:/etc/drone/web:ro` and
+   `environment: WEB_AUTH_TOKEN_FILE=/etc/drone/web/api.token`, then
+   `docker compose up -d web-control`. → enforcement ON.
+3. Verify: tablet works with token; a no-token request → 401.
+4. Rollback: remove the env/mount + restart (back to dual-mode off).
+- **B2** (after B1 holds): bind web-control off `0.0.0.0` and route external
+  clients only through an mTLS terminator (extend the `:8443` pattern to :5000),
+  retiring the raw open proxy. Needs the tablet/forwarder pointed at the mTLS
+  endpoint — sequenced after B1.
+
+Fleet note: Phase-2 provisioning generates `/etc/drone/web/api.token` per device
+and the golden-image compose carries the mount+env, so new drones ship enforced.
+
 ## B. Staged — coordinated drone↔ground change (your go required)
 | ID | Item | Why staged |
 |----|------|-----------|
