@@ -38,10 +38,17 @@ the token — so nothing breaks until both sides move together.
 **Validated drone-side (2026-06-27):** file-driven load → no-token 401 / good-token
 200 / UI shell 200; with nothing mounted, `/api/modes` stays 200 (tablet unaffected).
 
-Cutover steps (do together):
-1. Ground/tablet: read the token — `sudo cat /etc/drone/web/api.token` — and make
-   the tablet/app send it on every `/api/*` + `/vision*` request as
-   `X-Auth-Token: <token>` (or `Authorization: Bearer <token>`).
+**Topology (confirmed by ground 2026-06-27):** NO ground/Nova client hits
+web-control `:5000` — they all call drone-control `:8080` directly (→ moving to
+`:8443` mTLS, ground task #55). The ONLY `:5000` `/api*` consumer is the drone's
+OWN dashboard browser JS. So B1 is **entirely drone-side** — no ground coordination.
+Client half DONE: `web/templates/index.html` global `fetch` wrapper auto-attaches
+`X-Auth-Token` to every `/api`+`/vision` call (token in localStorage, entered once
+via `setApiToken()` / auto-prompt on 401). Inert until enforcement is flipped.
+
+Cutover steps (now drone-side only):
+1. (already done) dashboard JS sends the token; operator pastes it once from
+   `sudo cat /etc/drone/web/api.token` (or the wrapper auto-prompts on first 401).
 2. Drone: in `ros2/docker-compose.yml` web-control add
    `volumes: - /etc/drone/web:/etc/drone/web:ro` and
    `environment: WEB_AUTH_TOKEN_FILE=/etc/drone/web/api.token`, then

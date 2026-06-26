@@ -902,6 +902,50 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16p
 </div>
 
 <script>
+// --- Control-plane auth (SEC B1) ---------------------------------------------
+// A browser can't attach headers to top-level navigations, so the page shell
+// loads open and THIS wrapper authenticates every /api & /vision data call by
+// injecting the operator's token (X-Auth-Token). The token is entered once
+// (from the drone's /etc/drone/web/api.token) and kept in localStorage. It is
+// INERT while server-side enforcement is OFF — with no token stored, calls go
+// through exactly as before — so shipping this is non-breaking; it only starts
+// mattering once enforcement is flipped on (HARDENING_LOG B1 cutover).
+(function () {
+    const KEY = 'nova_api_token';
+    let prompted = false;
+    const needsAuth = (u) => {
+        try {
+            const p = new URL(u, location.origin).pathname;
+            return p.startsWith('/api') || p.startsWith('/vision');
+        } catch (e) { return false; }
+    };
+    const withToken = (init, t) => {
+        const h = new Headers((init && init.headers) || {});
+        h.set('X-Auth-Token', t);
+        return Object.assign({}, init, { headers: h });
+    };
+    window.setApiToken = function (t) {
+        if (t == null) t = prompt('Drone API token (from /etc/drone/web/api.token):', '');
+        if (t) localStorage.setItem(KEY, t.trim());
+        return localStorage.getItem(KEY) || '';
+    };
+    const _fetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+        init = init || {};
+        const url = (typeof input === 'string') ? input : (input && input.url) || '';
+        const auth = needsAuth(url);
+        const tok = localStorage.getItem(KEY);
+        if (auth && tok) init = withToken(init, tok);
+        let r = await _fetch(input, init);
+        if (r.status === 401 && auth && !prompted) {   // enforcement on, token missing/stale
+            prompted = true;
+            localStorage.removeItem(KEY);
+            const t = window.setApiToken(null);
+            if (t) r = await _fetch(input, withToken(init, t));
+        }
+        return r;
+    };
+})();
 const keys = {};
 let controlEnabled = false;
 let controlLoop = null;
