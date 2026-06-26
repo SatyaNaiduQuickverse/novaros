@@ -50,7 +50,7 @@ import os
 from typing import Optional
 
 import httpx
-from dbus_fast import BusType
+from dbus_fast import BusType, Message
 from dbus_fast.aio import MessageBus
 
 from . import adapters, digest, gatt, rpc, services, snapshot  # noqa: F401  (snapshot for type hints)
@@ -162,6 +162,8 @@ class BleServer:
             self._bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
             log.info("connected to system DBus")
 
+            await self._subscribe_disconnects()
+
             self._build_gatt_tree()
             self._export_objects()
 
@@ -268,11 +270,6 @@ class BleServer:
         self._advertisement = gatt.Advertisement(
             local_name=self.adv_name,
             service_uuids=[SERVICE_UUID],
-            # Release fires when a central connects → reset the NSC session so
-            # every BLE connection gets a fresh handshake (keys/nonces from 0).
-            # Without this a fast reconnect reuses stale transport cipher state
-            # and the first record fails auth (fail-closed cycle).
-            on_release=self._on_central_connect,
         )
 
     def _export_objects(self) -> None:
@@ -517,12 +514,11 @@ class BleServer:
             await self._send_response(rsp)
 
     def _reset_secure_session(self, reason: str) -> None:
-        """Discard the current NSC session so the next central connection starts
-        a brand-new handshake (fresh split keys, nonce counters from 0). Bound to
-        the BLE connection lifecycle (Advertisement.Release = central connected),
-        which fires reliably per connection — including after a hard RF drop where
-        no clean disconnect arrives. Mirrors the groundpi creating a fresh
-        NovaSecureChannel(initiator) per connect."""
+        """Discard the current NSC session so the NEXT central connection starts a
+        brand-new handshake (fresh split keys, nonce counters from 0). Bound to the
+        GATT connection lifecycle: called on BlueZ Device1 Connected→false (the
+        central went away). This is the only place a live session is torn down —
+        we never reset mid-connection, so a clean handshake is never disturbed."""
         if self._session is not None or self._session_task is not None:
             log.info("BLE NSC session reset (%s)", reason)
         if self._session_task is not None:
@@ -530,21 +526,66 @@ class BleServer:
             self._session_task = None
         self._session = None
 
-    def _on_central_connect(self) -> None:
-        """Advertisement.Release callback — a central (re)connected. Drop any
-        stale secure session; the first WriteValue then builds a fresh one."""
-        if self._secure_enabled:
-            self._reset_secure_session("central connected")
+    async def _subscribe_disconnects(self) -> None:
+        """Ask BlueZ to deliver Device1 PropertiesChanged signals so we can tear
+        down the NSC session the instant the central disconnects (Connected→false).
+        This is the reliable per-connection teardown trigger — advert Release was
+        not (it also fires on re-register, so it could reset mid/post-handshake).
+        Fires on a hard RF drop too (BlueZ marks the device disconnected on
+        supervision timeout). On any failure we fall back to the watchdog backstop."""
+        if not self._secure_enabled or self._bus is None:
+            return
+        try:
+            await self._bus.call(Message(
+                destination="org.freedesktop.DBus",
+                path="/org/freedesktop/DBus",
+                interface="org.freedesktop.DBus",
+                member="AddMatch",
+                signature="s",
+                body=["type='signal',"
+                      "interface='org.freedesktop.DBus.Properties',"
+                      "member='PropertiesChanged',"
+                      "arg0='org.bluez.Device1'"],
+            ))
+            self._bus.add_message_handler(self._on_dbus_signal)
+            log.info("subscribed to Device1 disconnect signals "
+                     "(NSC per-connection teardown)")
+        except Exception:
+            log.exception("could not subscribe to Device1 signals; "
+                          "NSC teardown falls back to the advertising watchdog")
+
+    def _on_dbus_signal(self, msg) -> None:
+        """Low-level bus handler: reset the NSC session on Device1 Connected→false.
+        Filters tightly (only Device1 PropertiesChanged carrying Connected=False);
+        returns None so the signal still propagates to dbus_fast's own machinery."""
+        try:
+            if getattr(msg, "member", None) != "PropertiesChanged":
+                return None
+            body = msg.body
+            if not body or body[0] != "org.bluez.Device1":
+                return None
+            conn = body[1].get("Connected")
+            if conn is not None and conn.value is False:
+                log.info("central disconnected (%s) — NSC session teardown",
+                         msg.path)
+                self._reset_secure_session("GATT disconnect")
+        except Exception:
+            log.exception("Device1 disconnect handler raised")
+        return None
 
     async def _feed_secure(self, raw: bytes) -> None:
-        """Route a CHAR_REQUEST write into the NSC responder session, creating a
-        fresh session per central connection. The session runs the handshake,
-        then decrypts → reframes whole requests → self._dispatch (UNCHANGED) →
-        encrypts whole responses out via notifications."""
-        s = self._session
-        if s is None or not s.alive:
-            if self._session_task is not None:
-                self._session_task.cancel()
+        """Route a CHAR_REQUEST write into the NSC responder session. The session
+        is built EXACTLY ONCE per central connection — lazily, on the first byte
+        after a connect (when _session is None, having been cleared by the GATT
+        disconnect of the previous connection). It is never rebuilt mid-connection,
+        so the handshake is never disturbed once it has started; a session that
+        fails closed stays dead until the next connect. Routing happens before any
+        handshake byte is processed: we create-then-feed, and feed() just queues
+        the bytes for the session's run() loop to consume, so msg1 is never lost.
+
+        The session runs the handshake, then decrypts → reframes whole requests →
+        self._dispatch (UNCHANGED) → encrypts whole responses out via notifications."""
+        if self._session is None:
             self._session = self._secure_rpc.SecureBleSession(
                 drone_private_raw=self._drone_priv,
                 groundpi_public_raw=self._groundpi_pub,
@@ -555,8 +596,7 @@ class BleServer:
             self._session_task = asyncio.create_task(
                 self._session.run(), name="ble-nsc-session",
             )
-            s = self._session
-        s.feed(raw)
+        self._session.feed(raw)
 
     async def _notify_fragment(self, frag: bytes) -> None:
         """Send one ciphertext fragment as an ATT notification (paced)."""

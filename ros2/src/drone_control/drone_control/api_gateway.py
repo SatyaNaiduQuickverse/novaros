@@ -2522,4 +2522,8 @@ def fence_polygon_clear():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8080)
+    # Bind loopback only (SEC 2B finding C4): the plaintext control API must NOT
+    # be reachable on the tailnet/LAN/fibre. All local consumers are host-net and
+    # reach it via 127.0.0.1 (web-control, drone-bridge, vision-detect, the mTLS
+    # terminator). Remote access goes through the mTLS terminator on :8443.
+    uvicorn.run(app, host=os.environ.get("DRONE_API_BIND", "127.0.0.1"), port=8080)
