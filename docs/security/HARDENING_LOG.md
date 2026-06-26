@@ -1,0 +1,58 @@
+# NovaROS Application-Layer Security Hardening — Log
+
+Scope: **application layer only** (this repo's code + container/build config).
+OS/host-level hardening (sudo, SSH, firewall, secure boot, LUKS, disk/secure-element,
+systemd sandboxing) is tracked + handled **separately** by the platform team.
+
+Principles (unchanged from the review): authenticate at every seam · fail closed ·
+least exposure · protect secrets at rest · session hygiene. Every change here is
+**additive and architecture-preserving** (no restructuring of the threading model,
+module pattern, return conventions, or wire formats), built and validated on the
+canary (this Pi: FC connected, disarmed, props off) before any fleet rollout.
+
+> Full review findings (sensitive — not committed): held locally as a security review map.
+> This file documents only the *mitigations applied*.
+
+## Status legend
+✅ done + validated · ✅ in progress · ⏳ staged (needs coordinated change / your go) · ⬜ planned
+
+---
+
+## A. Safe items (zero functional impact) + dual-mode auth
+
+| ID | Item | File(s) | Status | Validation |
+|----|------|---------|--------|------------|
+| A1 | `/params` numeric/finite validation (422) + flight-safety-critical denylist (403) | `ros2/.../api_gateway.py` | ✅ | legit tune writes OK · denied param → 403 · bad input → 422 |
+| A2 | In-process rate limit on mutating endpoints (realtime `control/command` exempt) | `ros2/.../api_gateway.py` | ✅ | normal ops OK · 50 Hz stick path unaffected · flood → 429 |
+| A3 | BLE NSC **fail-closed** (secure-requested + keys missing ⇒ refuse start) + pre-handshake/reassembly **buffer caps** | `modules/drone_bridge/{ble,secure_rpc,rpc}.py` | ✅ | secure BLE still comes up · `tests/test_secure_rpc.py` pass |
+| A4 | web-control **optional bearer auth** on `/api/*` (env `WEB_AUTH_TOKEN`, **dual-mode**: unset = current behavior, tablet unaffected) | `web/app.py` | ✅ | unset → /api works · set → 401 w/o token, 200 w/ token |
+| A5 | drone-bridge `:5004` debug HTTP default bind → `127.0.0.1` (read-only debug) + secrets hygiene (`chmod 600 .git/config`, `.gitignore *.env`) | `modules/drone_bridge/main.py`, `.gitignore` | ✅ | debug reachable on loopback · off-box refused |
+
+## B. Staged — coordinated drone↔ground change (your go required)
+| ID | Item | Why staged |
+|----|------|-----------|
+| B1 | web-control auth **enforced** (set `WEB_AUTH_TOKEN`, tablet sends it) | tablet/app must update in lockstep |
+| B2 | Route external clients only through `:8443` mTLS; retire raw `/api/*` exposure | client config moves together |
+| B3 | TLS 1.3 floor + client-identity (CN/SAN) check on mTLS terminator | client cert provisioning |
+| B4 | MAVLink 2 signing on the FC link | drone+ground share the 32-byte key or link dies |
+| B5 | Crypto suite decision (strong-commercial / CNSA / hybrid-PQ) | interop, both sides migrate together |
+| B6 | SROS2 / DDS-Security on the ROS graph | can break MAVROS/node comms — heavy canary |
+
+## C. Build / supply-chain (separate effort)
+Pin base images by digest · pin pip deps · sign images (cosign) · SBOM + trivy scan ·
+fix curl|bash installer integrity. (Tracked; not in this app-logic pass.)
+
+---
+
+## Change log (per step)
+<!-- appended as each item lands: date · item · what changed · validation result · commit -->
+
+### 2026-06-27 — Phase A (canary = prod Pi, FC disarmed/props off), all validated in place
+- **A1 `/params` hardening** (`api_gateway.py`): denylist `FENCE_*`/`FS_*`/`ARMING_*`/`BRD_SAFETYENABLE`/`BRD_SAFETY_DEFLT` → 403 before any FC write; numeric/finite validation → 422 (was 500); batch-get list/str validation → 422.
+  *Validated:* ARMING_CHECK/FENCE_ENABLE/FS_THR_ENABLE → 403 · value="abc"/"inf"/non-list → 422 · WPNAV_SPEED write-back (1000.0) → 200.
+- **A2 rate limit** (`api_gateway.py`): per-client fixed-window middleware on POST/PUT/DELETE; `control/command` (50 Hz stick path) EXEMPT; `RL_MAX_PER_MIN` env (default 240). *Validated:* 5 rapid writes all 200; realtime path exempt by substring rule.
+- **A3 BLE fail-closed + DoS caps** (`ble.py`/`secure_rpc.py`/`rpc.py`): secure-requested + keys-missing ⇒ reject all writes (no plaintext), container/translator stay up; GattByteStream queue maxsize 2048 + reframer 256 KB cap + plaintext reassembler 256 KB / 64-req caps. *Validated:* `test_secure_rpc.py` 4/4 (handshake, small + 5 KB round-trip, tamper→fail-closed); live secure BLE came up normally (keys present).
+- **A5 debug bind + secrets** (`main.py`/`.git`/`.gitignore`): drone-bridge `:5004` default → `127.0.0.1`. *Validated:* loopback reachable, off-box refused (000). `.git/config` 664→600. `.gitignore` blocks `*.env`/`*.key`/`*.pem`.
+- **A4 web-control dual-mode auth** (`web/app.py`): opt-in `WEB_AUTH_TOKEN`; unset = current behavior, set = bearer/`X-Auth-Token` required on `/api/*`+`/vision*`, UI shell open. *Validated:* default → `/` & `/api/modes` 200 (tablet untouched); enforced → no/wrong token 401, good token 200, `/` 200.
+
+Pending user action (only-you items): **revoke/rotate the GitHub PAT** then we scrub the remote URL. ELRS `translator` health shows degraded only because the **ESP is not connected** (no RF feed) — unrelated to these changes; revisit when ESP is reconnected.

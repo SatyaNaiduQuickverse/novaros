@@ -8,9 +8,11 @@ futures resolved by telemetry's background rclpy.spin() thread.
 
 import asyncio
 import time
+import math
 import threading
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse, Response
+import collections
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse, Response, JSONResponse
 from pydantic import BaseModel
 from typing import Literal, Optional
 
@@ -146,6 +148,39 @@ class ControlConfigRequest(BaseModel):
 
 
 app = FastAPI(title="Drone Control API")
+
+
+# --- Rate limiting (defense-in-depth; SEC hardening) -------------------------
+# A per-client fixed-window limiter on *mutating* verbs only. The realtime
+# stick path (`control/command`, driven by the translator at up to 50 Hz) is
+# EXEMPT so flight control is never throttled; GETs (telemetry/streams) are not
+# limited. Threshold is generous (well above any human/UI interaction with
+# arm/mode/mission/param/payload) and env-tunable. This is additive middleware —
+# no change to any handler or the threading model.
+_RL_MAX_PER_MIN = int(os.environ.get("RL_MAX_PER_MIN", "240"))   # non-realtime mutating
+_RL_WINDOW_S    = 60.0
+_RL_EXEMPT      = ("control/command",)   # path substrings never rate-limited
+_rl_lock = threading.Lock()
+_rl_hits: dict = collections.defaultdict(collections.deque)  # client -> deque[timestamps]
+
+
+@app.middleware("http")
+async def _rate_limit(request: Request, call_next):
+    if request.method in ("POST", "PUT", "DELETE"):
+        path = request.url.path
+        if not any(x in path for x in _RL_EXEMPT):
+            now = time.time()
+            client = request.client.host if request.client else "?"
+            with _rl_lock:
+                hits = _rl_hits[client]
+                cutoff = now - _RL_WINDOW_S
+                while hits and hits[0] < cutoff:
+                    hits.popleft()
+                if len(hits) >= _RL_MAX_PER_MIN:
+                    return JSONResponse(status_code=429,
+                                        content={"detail": "rate limited"})
+                hits.append(now)
+    return await call_next(request)
 
 
 _rebuild_cooldown_until = 0.0  # monotonic deadline; avoid rebuild storms
@@ -1448,11 +1483,38 @@ def get_param(param_id: str):
     return {"param_id": param_id, "value": val}
 
 
+# Flight-safety-critical params must be changed through the dedicated /safety/*
+# and /fence/* endpoints (which apply guarded, validated writes), NEVER via the
+# raw /params passthrough. Denied here as defense-in-depth so a single raw write
+# can't silently disable arming checks / failsafe / geofence. Prefixes cover
+# families; none of these are tuning params, so the param tuner is unaffected.
+PARAM_WRITE_DENY_PREFIXES = ("FENCE_", "FS_", "ARMING_")
+PARAM_WRITE_DENY_EXACT = frozenset({"BRD_SAFETYENABLE", "BRD_SAFETY_DEFLT"})
+
+
+def _param_write_denied(name: str) -> bool:
+    n = name.upper()
+    return n in PARAM_WRITE_DENY_EXACT or n.startswith(PARAM_WRITE_DENY_PREFIXES)
+
+
 @app.post("/params/{param_id}")
 def set_param(param_id: str, body: dict):
     """Write a single FC parameter via MAVROS ROS2 param interface."""
     if "value" not in body:
         raise HTTPException(status_code=400, detail="Missing 'value' field")
+    if _param_write_denied(param_id):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{param_id} is flight-safety-critical; use the dedicated "
+                   f"/safety or /fence endpoint, not raw /params",
+        )
+    # Validate the value up front (was a raw int()/float() → 500 on bad input).
+    try:
+        val = float(body["value"])
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="'value' must be numeric")
+    if not math.isfinite(val):
+        raise HTTPException(status_code=422, detail="'value' must be finite")
     # Read current type first
     get_req = GetParameters.Request()
     get_req.names = [param_id]
@@ -1462,10 +1524,10 @@ def set_param(param_id: str, body: dict):
     p.name = param_id
     if cur and cur.values and cur.values[0].type == ParameterType.PARAMETER_INTEGER:
         p.value.type = ParameterType.PARAMETER_INTEGER
-        p.value.integer_value = int(body["value"])
+        p.value.integer_value = int(val)
     else:
         p.value.type = ParameterType.PARAMETER_DOUBLE
-        p.value.double_value = float(body["value"])
+        p.value.double_value = val
     req = SetParameters.Request()
     req.parameters = [p]
     with _svc_lock:
@@ -1473,7 +1535,7 @@ def set_param(param_id: str, body: dict):
     if not result or not result.results or not result.results[0].successful:
         reason = result.results[0].reason if result and result.results else "unknown"
         raise HTTPException(status_code=500, detail=f"Failed to set {param_id}: {reason}")
-    return {"param_id": param_id, "value": float(body["value"]), "success": True}
+    return {"param_id": param_id, "value": val, "success": True}
 
 
 @app.post("/params/batch/get")
@@ -1481,6 +1543,8 @@ def get_params_batch(body: dict):
     """Read multiple FC parameters."""
     if "params" not in body:
         raise HTTPException(status_code=400, detail="Missing 'params' list")
+    if not isinstance(body["params"], list) or not all(isinstance(n, str) for n in body["params"]):
+        raise HTTPException(status_code=422, detail="'params' must be a list of strings")
     req = GetParameters.Request()
     req.names = body["params"]
     with _svc_lock:
