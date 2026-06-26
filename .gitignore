@@ -6,3 +6,10 @@ install.log
 /tmp/
 *.swp
 *.swo
+
+# Secrets — never commit env files or key material (SEC hardening).
+# Commit a <name>.env.example template instead; keep the real .env untracked.
+*.env
+.env
+*.key
+*.pem
