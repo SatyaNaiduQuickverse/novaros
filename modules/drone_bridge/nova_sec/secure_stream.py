@@ -91,6 +91,46 @@ class SecureStream:
         if leftover:
             self._carry = self._reader.feed(leftover)
 
+        # v2 (B5): additive PQ handshake over the now-encrypted transport.
+        if self._ch.is_pq:
+            await self._pq_handshake()
+
+    async def _read_exact(self, n: int) -> bytes:
+        """Read exactly n decrypted bytes (PQ messages are fixed-size). Any
+        excess from a record is pushed back onto the carry for the next read."""
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = await self.read()
+            if not chunk:
+                continue  # transient empty poll
+            buf += chunk
+        if len(buf) > n:
+            self._carry = bytes(buf[n:]) + self._carry
+        return bytes(buf[:n])
+
+    async def _pq_handshake(self) -> None:
+        """Hybrid ML-KEM-1024 rekey AFTER the authenticated Noise handshake.
+        Initiator sends its ephemeral ML-KEM pubkey; responder encapsulates and
+        returns the ciphertext; both derive the same secret, rekey the transport
+        (bound to the handshake hash), then exchange PQ_CONFIRM under the new keys
+        — any failure is fail-closed (DecryptError/HandshakeError propagate)."""
+        from . import pq
+        from .errors import DecryptError
+        if self._ch.is_initiator:
+            priv = pq.mlkem_generate()
+            await self.write(pq.mlkem_public_bytes(priv))         # MLKEM_PUBKEY (1568B)
+            ct = await self._read_exact(pq.MLKEM_CT_LEN)          # MLKEM_CT (1568B)
+            ss = pq.mlkem_decapsulate(priv, ct)
+        else:
+            peer_pub = await self._read_exact(pq.MLKEM_PUBKEY_LEN)
+            ct, ss = pq.mlkem_encapsulate(peer_pub)
+            await self.write(ct)
+        self._ch.pq_rekey(ss)                                     # rekey both directions
+        await self.write(pq.PQ_CONFIRM)                           # under k' (new keys)
+        peer_confirm = await self._read_exact(len(pq.PQ_CONFIRM))
+        if peer_confirm != pq.PQ_CONFIRM:
+            raise DecryptError("PQ confirm mismatch — fail closed")
+
     async def read(self) -> bytes:
         """Return the next decrypted plaintext chunk (b"" on transient empty)."""
         if not self._ch.established:

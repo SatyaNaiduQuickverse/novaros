@@ -128,6 +128,7 @@ class BleServer:
         # When off, the plaintext path below is byte-for-byte unchanged.
         self._secure_enabled = False
         self._secure_required = False   # DRONE_BLE_SECURE requested (fail-closed)
+        self._secure_pq = False         # DRONE_BLE_PQ: v2 hybrid ML-KEM rekey (B5)
         self._secure_reject_logged = False  # log the fail-closed drop once
         self._secure_rpc = None
         self._drone_priv: Optional[bytes] = None
@@ -234,8 +235,10 @@ class BleServer:
             self._drone_priv   = nsc_keys.load_private(key_path)
             self._groundpi_pub = PeerRegistry.load(peers_path).get("groundpi")
             self._secure_enabled = True
+            self._secure_pq = os.environ.get("DRONE_BLE_PQ", "") not in ("", "0", "false", "False")
             log.warning("BLE secure channel ON — NSC responder, pinned groundpi; "
-                        "plaintext writes from any non-handshaking central are rejected")
+                        "plaintext writes from any non-handshaking central are rejected%s",
+                        " (v2 PQ: hybrid X25519+ML-KEM-1024)" if self._secure_pq else "")
             if self._health is not None:
                 self._health.extra["secure"] = True
         except Exception as e:
@@ -647,6 +650,7 @@ class BleServer:
                 send_fragment=self._notify_fragment,
                 dispatch=self._dispatch,
                 frag_size=self.mtu - rpc.ATT_OVERHEAD_BYTES,
+                pq=self._secure_pq,
             )
             self._session_task = asyncio.create_task(
                 self._session.run(), name="ble-nsc-session",

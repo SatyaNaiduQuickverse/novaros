@@ -130,12 +130,14 @@ class SecureBleSession:
         dispatch: Dispatch,
         frag_size: int,
         handshake_timeout_s: float = 10.0,
+        pq: bool = False,
     ) -> None:
         self._adapter = GattByteStream(send_fragment, frag_size)
         self._channel = NovaSecureChannel(
             local_private_raw=drone_private_raw,
             remote_public_raw=groundpi_public_raw,
             initiator=False,                 # groundpi central opens link = initiator
+            pq=pq,                           # v2: hybrid X25519 + ML-KEM-1024 (B5)
         )
         self._secure = SecureStream(self._adapter, self._channel)
         self._reframer = RequestReframer()

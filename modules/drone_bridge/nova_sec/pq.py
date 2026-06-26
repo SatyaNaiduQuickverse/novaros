@@ -19,6 +19,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 
 PQ_REKEY_INFO = b"Nova PQ rekey v1"
+# Sent by BOTH sides under the new k' immediately after rekey; if a peer's
+# confirm doesn't decrypt+match, the session dies fail-closed.
+PQ_CONFIRM = b"nova-pq-confirm-v1"
 
 # ML-KEM-1024 (FIPS 203) wire sizes — used to frame/validate the v2 exchange.
 MLKEM_PUBKEY_LEN = 1568

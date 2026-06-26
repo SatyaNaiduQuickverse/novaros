@@ -37,7 +37,9 @@ from dissononce.processing.handshakepatterns.interactive.KK import (
     KKHandshakePattern,
 )
 from dissononce.cipher.chachapoly import ChaChaPolyCipher
+from dissononce.cipher.aesgcm import AESGCMCipher
 from dissononce.hash.blake2s import Blake2sHash
+from dissononce.hash.sha512 import SHA512Hash
 from dissononce.dh.x25519.x25519 import X25519DH
 from dissononce.dh.x25519.keypair import KeyPair
 from dissononce.dh.x25519.public import PublicKey
@@ -56,6 +58,10 @@ from .errors import (
 # downgrade/cross-protocol attempt changes the transcript hash and the
 # handshake fails. Bump the version suffix on any wire-breaking change.
 NSC_PROLOGUE = b"Nova Secure Channel v1 / Noise_KK_25519_ChaChaPoly_BLAKE2s"
+# v2 (B5): AES-256-GCM + SHA-512 Noise suite, with an additive ML-KEM-1024 rekey
+# applied AFTER the handshake (see secure_stream._pq_handshake / pq.pq_rekey).
+# SHA-512 (not SHA-384 — not a legal Noise hash) keeps the handshake ≥384-bit.
+NSC_PROLOGUE_V2 = b"Nova Secure Channel v2 / Noise_KK_25519_AESGCM_SHA512 + MLKEM1024-rekey"
 
 LEN_PREFIX = 2                      # u16 big-endian length prefix
 MAX_FRAME = 0xFFFF                  # u16 ceiling
@@ -66,6 +72,13 @@ MAX_RECORD_PLAINTEXT = MAX_FRAME - TAG_LEN  # 65519 plaintext bytes per record
 def _new_handshake_state() -> HandshakeState:
     return HandshakeState(
         SymmetricState(CipherState(ChaChaPolyCipher()), Blake2sHash()),
+        X25519DH(),
+    )
+
+
+def _new_handshake_state_v2() -> HandshakeState:
+    return HandshakeState(
+        SymmetricState(CipherState(AESGCMCipher()), SHA512Hash()),
         X25519DH(),
     )
 
@@ -92,7 +105,8 @@ class NovaSecureChannel:
         local_private_raw: bytes,
         remote_public_raw: bytes,
         initiator: bool,
-        prologue: bytes = NSC_PROLOGUE,
+        prologue: bytes | None = None,
+        pq: bool = False,
     ) -> None:
         keys._check_len(local_private_raw, "local private")
         keys._check_len(remote_public_raw, "remote public")
@@ -101,12 +115,16 @@ class NovaSecureChannel:
         self._cs_send: CipherState | None = None
         self._cs_recv: CipherState | None = None
         self._started = False
+        self._pq = pq
+        self._handshake_hash: bytes | None = None
+        if prologue is None:
+            prologue = NSC_PROLOGUE_V2 if pq else NSC_PROLOGUE
 
         local_public_raw = keys.public_from_private(local_private_raw)
         s = KeyPair(PublicKey(local_public_raw), PrivateKey(local_private_raw))
         rs = PublicKey(remote_public_raw)
 
-        self._hs = _new_handshake_state()
+        self._hs = _new_handshake_state_v2() if pq else _new_handshake_state()
         try:
             self._hs.initialize(KKHandshakePattern(), initiator, prologue, s=s, rs=rs)
         except Exception as e:  # noqa: BLE001
@@ -177,6 +195,36 @@ class NovaSecureChannel:
         else:
             self._cs_send, self._cs_recv = c_r2i, c_i2r
         self._established = True
+        # Capture the Noise handshake hash now (binds the full transcript). Used
+        # as the HKDF salt for the v2 PQ rekey so the PQ secret is tied to this
+        # exact authenticated handshake (anti-substitution).
+        try:
+            self._handshake_hash = self._hs._symmetricstate.get_handshake_hash()
+        except Exception:  # noqa: BLE001
+            self._handshake_hash = None
+
+    @property
+    def is_pq(self) -> bool:
+        return self._pq
+
+    @property
+    def handshake_hash(self) -> bytes | None:
+        return self._handshake_hash
+
+    def pq_rekey(self, ss_mlkem: bytes) -> None:
+        """v2: fold the ML-KEM shared secret into the transport keys, bound to
+        the Noise handshake hash. Replaces both cipherstate keys (nonces reset to
+        0 via Noise InitializeKey). Idempotent per session — called once, after
+        the PQ encaps/decaps exchange. Fail-closed if the handshake hash is absent."""
+        from . import pq as _pq  # lazy: keeps v1 import-clean without ML-KEM
+        if not self._established or self._cs_send is None or self._cs_recv is None:
+            raise NotEstablishedError("pq_rekey before handshake completed")
+        if self._handshake_hash is None:
+            raise HandshakeError("pq_rekey: no handshake hash available")
+        k_i2r, k_r2i = _pq.pq_rekey(self._handshake_hash, ss_mlkem)
+        send, recv = (k_i2r, k_r2i) if self._initiator else (k_r2i, k_i2r)
+        self._cs_send.initialize_key(send)
+        self._cs_recv.initialize_key(recv)
 
     # ── transport record layer ───────────────────────────────────────
 
