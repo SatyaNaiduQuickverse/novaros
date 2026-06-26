@@ -17,3 +17,26 @@ services:
       DRONE_MTLS: "${DRONE_MTLS:-0}"    # 1 = terminate mTLS on :8443; else idle
     volumes:
       - /etc/drone/tls:/etc/drone/tls:ro   # ca.crt + server.crt + server.key (0600)
+
+  # SEC B2: mTLS for the browser DASHBOARD (web-control :5000). Separate dashboard
+  # CA (key on the drone; human/browser access) — distinct from the Nova Fibre CA
+  # (machine control plane). Terminates on :8444 → forwards to web-control :5000,
+  # client cert REQUIRED (CN pinned to nova-operator), TLS 1.3 floor. Gated on
+  # DASH_MTLS. Cutover: DASH_MTLS=1 docker compose up -d dash-terminator, then bind
+  # :5000 off 0.0.0.0 and import operator.p12 into the browser.
+  dash-terminator:
+    build: .
+    image: novaros/mtls-terminator:latest
+    container_name: dash-terminator
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      DRONE_MTLS: "${DASH_MTLS:-0}"
+      DRONE_MTLS_PORT: "8444"
+      DRONE_MTLS_TARGET: "127.0.0.1:5000"
+      DRONE_MTLS_CLIENT_CN: "nova-operator"
+      DRONE_TLS_CA: /etc/drone/dash/ca.crt
+      DRONE_TLS_CERT: /etc/drone/dash/server.crt
+      DRONE_TLS_KEY: /etc/drone/dash/server.key
+    volumes:
+      - /etc/drone/dash:/etc/drone/dash:ro

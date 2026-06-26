@@ -94,4 +94,14 @@ fix curl|bash installer integrity. (Tracked; not in this app-logic pass.)
 - **B1 ENFORCED** (`ros2/docker-compose.yml` web-control: token mount + `WEB_AUTH_TOKEN_FILE`): /api & /vision now require the token; dashboard JS attaches it. *Validated:* no-token→401, X-Auth-Token→200, Bearer→200, UI shell→200, drone-control loopback unchanged. **Closes C1 on :5000.** Rollback: drop env/mount + `compose up -d web`.
 - **B3 mTLS terminator hardening** (`modules/mtls_terminator/entrypoint.sh`): TLS **1.3 floor** (`openssl-min-proto-version`, env-tunable) + opt-in client-CN pin (`DRONE_MTLS_CLIENT_CN`). *Validated:* TLS1.2→`tlsv1 alert protocol version` (refused); TLS1.3→`TLS_AES_256_GCM_SHA384`; no-cert→exit 56. **Ground note:** terminator is now TLS-1.3-only — the #55 mTLS client must negotiate 1.3; share your client cert CN to enable CN-pinning. F5 (revocation) → use short-lived certs + CRL/OCSP (operational, staged).
 
+### 2026-06-27 — B2 dashboard mTLS (certificate-based browser access)
+- **B2.1 PKI** (`scripts/mk_dashboard_pki.sh` → `/etc/drone/dash/`): dedicated dashboard CA + `:8444` server cert + operator browser client cert/`.p12`. P-384/SHA-384 (CNSA-classical). Separate from the Nova Fibre CA (this secures human/browser access; key on the drone, 0600). Chain verified OK.
+- **B2.2 terminator** (`modules/mtls_terminator/docker-compose.yml` `dash-terminator`, gated `DASH_MTLS`): `:8444` → web-control `:5000`, client cert REQUIRED, **CN pinned `nova-operator`**, TLS 1.3 floor. *Validated:* no-cert→exit 56; operator cert→200; `TLS_AES_256_GCM_SHA384`; belt+suspenders (cert AND token both needed for /api: cert+no-token→401, cert+token→200).
+- **B2.3 (STAGED flip, with operator):** import `operator.p12` into the browser, confirm `https://<drone>:8444` loads, THEN bind web-control `:5000` off `0.0.0.0` (loopback) so mTLS `:8444` is the only way in. Until then `:5000` stays reachable but token-gated (B1) — non-breaking.
+
+**Operator: get into the dashboard the new (cert) way**
+1. Copy the bundle off the drone: `sudo cat /etc/drone/dash/operator.p12` (binary — use scp) + passphrase `sudo cat /etc/drone/dash/operator.p12.pass`.
+2. Import `operator.p12` into the browser/OS keystore (one-time).
+3. Browse `https://<drone>:8444/` → browser presents the cert → dashboard loads; the JS still attaches the API token.
+
 Pending user action (only-you items): **revoke/rotate the GitHub PAT** then we scrub the remote URL. ELRS `translator` health shows degraded only because the **ESP is not connected** (no RF feed) — unrelated to these changes; revisit when ESP is reconnected.
