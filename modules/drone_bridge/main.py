@@ -38,7 +38,9 @@ ELRS_WS       = os.environ.get("ELRS_WS",    "ws://127.0.0.1:5003/ws/channels")
 DRONE_POLL_HZ = float(os.environ.get("DRONE_POLL_HZ", "10"))
 ELRS_POLL_HZ  = float(os.environ.get("ELRS_POLL_HZ",  "5"))
 
-DEBUG_BIND    = os.environ.get("DEBUG_BIND", "0.0.0.0")
+# Read-only debug/health HTTP. Default loopback-only (SEC: was 0.0.0.0, which
+# leaked telemetry/health/topology to the LAN). Override DEBUG_BIND to expose.
+DEBUG_BIND    = os.environ.get("DEBUG_BIND", "127.0.0.1")
 DEBUG_PORT    = int(os.environ.get("DEBUG_PORT", "5004"))
 
 ADV_NAME      = os.environ.get("BLE_ADV_NAME", ble.ADV_NAME)

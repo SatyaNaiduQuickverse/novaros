@@ -28,6 +28,12 @@ from .nova_sec.errors import NovaSecError
 
 log = logging.getLogger("drone_bridge.secure_rpc")
 
+# DoS guards: bound how much an unauthenticated/peri-handshake central can make
+# us buffer. Normal traffic is a few hundred bytes per request; these ceilings
+# are far above that and end the session fail-closed if exceeded.
+MAX_INBOUND_FRAGMENTS = 2048          # queued ciphertext fragments (~500 KB)
+MAX_REFRAME_BYTES     = 256 * 1024    # decrypted whole-request reassembly
+
 SendFragment = Callable[[bytes], Awaitable[None]]   # push ONE notification chunk
 Dispatch     = Callable[[rpc.RpcRequest], Awaitable[rpc.RpcResponse]]
 
@@ -42,12 +48,25 @@ class GattByteStream:
     """
 
     def __init__(self, send_fragment: SendFragment, frag_size: int) -> None:
-        self._q: asyncio.Queue[bytes] = asyncio.Queue()
+        self._q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=MAX_INBOUND_FRAGMENTS)
         self._send = send_fragment
         self._frag = max(1, frag_size)
 
     def feed(self, raw: bytes) -> None:
-        self._q.put_nowait(bytes(raw))
+        try:
+            self._q.put_nowait(bytes(raw))
+        except asyncio.QueueFull:
+            # A peer streaming faster than we drain (or never completing the
+            # handshake) can't grow memory without bound — drop the backlog and
+            # signal EOF so the session ends fail-closed (DoS guard).
+            log.warning("NSC inbound queue full (%d frags) — ending session",
+                        MAX_INBOUND_FRAGMENTS)
+            try:
+                while True:
+                    self._q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+            self._q.put_nowait(b"")
 
     async def read(self) -> bytes:
         return await self._q.get()          # b"" == closed (set by close())
@@ -73,12 +92,18 @@ class RequestReframer:
 
     def feed(self, data: bytes) -> Iterator[rpc.RpcRequest]:
         self._buf += data
+        if len(self._buf) > MAX_REFRAME_BYTES:
+            raise NovaSecError(
+                f"reframe buffer {len(self._buf)} > {MAX_REFRAME_BYTES} (DoS guard)")
         out: List[rpc.RpcRequest] = []
         while len(self._buf) >= rpc.REQ_HDR_SIZE:
             _req_id, _flags, _method, path_len, body_len = struct.unpack_from(
                 rpc.REQ_HDR, self._buf, 0,
             )
             pkt = rpc.REQ_HDR_SIZE + path_len + body_len
+            if pkt > MAX_REFRAME_BYTES:
+                raise NovaSecError(
+                    f"oversized RPC frame {pkt} > {MAX_REFRAME_BYTES} (DoS guard)")
             if len(self._buf) < pkt:
                 break                       # whole packet not buffered yet
             packet = bytes(self._buf[:pkt])

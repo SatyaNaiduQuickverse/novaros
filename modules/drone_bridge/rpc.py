@@ -226,6 +226,11 @@ class ResponseReassembler:
 # until the last fragment.
 # ---------------------------------------------------------------------------
 
+# DoS guards for the plaintext reassembly path (mirrors the secure reframer).
+MAX_REASSEMBLY_BYTES = 256 * 1024   # per-req_id aggregate body cap
+MAX_INFLIGHT_REQS    = 64           # distinct req_ids buffered at once
+
+
 class RequestReassembler:
     """Accumulates fragmented incoming RpcRequest writes keyed by req_id.
 
@@ -250,7 +255,14 @@ class RequestReassembler:
         # Each fragment is a valid RpcRequest packet — decode and pull
         # out the body slice + per-fragment header.
         sub = RpcRequest.decode(payload)
+        # DoS guards: cap distinct in-flight req_ids and per-req aggregate size.
+        if sub.req_id not in self._bodies and len(self._bodies) >= MAX_INFLIGHT_REQS:
+            raise ValueError(f"too many in-flight requests ({len(self._bodies)})")
         body_buf = self._bodies.setdefault(sub.req_id, bytearray())
+        if len(body_buf) + len(sub.body) > MAX_REASSEMBLY_BYTES:
+            self.drop(sub.req_id)
+            raise ValueError(
+                f"reassembly buffer for req {sub.req_id} > {MAX_REASSEMBLY_BYTES}")
         body_buf.extend(sub.body)
         # First fragment for this req_id locks the method and path.
         # We trust subsequent fragments to repeat the same values; we

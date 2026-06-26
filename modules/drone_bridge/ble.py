@@ -127,6 +127,8 @@ class BleServer:
         # NSC secure channel (Phase 2B-#2). OFF unless DRONE_BLE_SECURE + keys.
         # When off, the plaintext path below is byte-for-byte unchanged.
         self._secure_enabled = False
+        self._secure_required = False   # DRONE_BLE_SECURE requested (fail-closed)
+        self._secure_reject_logged = False  # log the fail-closed drop once
         self._secure_rpc = None
         self._drone_priv: Optional[bytes] = None
         self._groundpi_pub: Optional[bytes] = None
@@ -214,8 +216,12 @@ class BleServer:
     def _load_secure_config(self) -> None:
         """Decide plaintext vs NSC-secure for this run. Gated on DRONE_BLE_SECURE
         AND readable pinned keys. Imports nova_sec LAZILY so the plaintext path
-        carries no crypto dependency. Any problem → stay plaintext (logged)."""
+        carries no crypto dependency. FAIL-CLOSED: if secure is REQUESTED but the
+        keys/deps don't load, we do NOT fall back to plaintext — the BLE surface
+        rejects every write (no control accepted) while the container + translator
+        keep running so the failsafe keeper holds the drone safe."""
         flag = os.environ.get("DRONE_BLE_SECURE", "") not in ("", "0", "false", "False")
+        self._secure_required = flag
         if not flag:
             log.info("BLE secure channel OFF (DRONE_BLE_SECURE unset) — plaintext path")
             return
@@ -233,8 +239,13 @@ class BleServer:
             if self._health is not None:
                 self._health.extra["secure"] = True
         except Exception as e:
+            # FAIL-CLOSED: secure was requested but unavailable. Do NOT serve
+            # plaintext. _secure_required stays True → _on_request_bytes rejects
+            # every write. The drone stays controllable only over a real NSC
+            # handshake, which can't happen without keys → safe (no control).
             log.error("DRONE_BLE_SECURE set but keys/deps unavailable (%s: %s) — "
-                      "staying PLAINTEXT (provision keys / install nova_sec to enable)",
+                      "FAIL-CLOSED: BLE will REJECT ALL writes (no plaintext "
+                      "fallback). Provision keys / install nova_sec to enable.",
                       type(e).__name__, e)
             self._secure_enabled = False
 
@@ -478,6 +489,16 @@ class BleServer:
         # key gets nothing — bytes never reach the RPC handler (fail-closed).
         if self._secure_enabled:
             await self._feed_secure(raw)
+            return
+
+        # FAIL-CLOSED: secure was requested but its keys/deps didn't load. Never
+        # process plaintext in that case — drop every write (a real central can
+        # only reach the RPC handler through a completed NSC handshake).
+        if self._secure_required:
+            if not self._secure_reject_logged:
+                log.error("BLE write dropped — secure requested but unavailable "
+                          "(fail-closed); no plaintext control accepted")
+                self._secure_reject_logged = True
             return
 
         try:
