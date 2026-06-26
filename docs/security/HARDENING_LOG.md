@@ -90,4 +90,8 @@ fix curl|bash installer integrity. (Tracked; not in this app-logic pass.)
 - **A5 debug bind + secrets** (`main.py`/`.git`/`.gitignore`): drone-bridge `:5004` default → `127.0.0.1`. *Validated:* loopback reachable, off-box refused (000). `.git/config` 664→600. `.gitignore` blocks `*.env`/`*.key`/`*.pem`.
 - **A4 web-control dual-mode auth** (`web/app.py`): opt-in `WEB_AUTH_TOKEN`; unset = current behavior, set = bearer/`X-Auth-Token` required on `/api/*`+`/vision*`, UI shell open. *Validated:* default → `/` & `/api/modes` 200 (tablet untouched); enforced → no/wrong token 401, good token 200, `/` 200.
 
+### 2026-06-27 — Phase B (continued)
+- **B1 ENFORCED** (`ros2/docker-compose.yml` web-control: token mount + `WEB_AUTH_TOKEN_FILE`): /api & /vision now require the token; dashboard JS attaches it. *Validated:* no-token→401, X-Auth-Token→200, Bearer→200, UI shell→200, drone-control loopback unchanged. **Closes C1 on :5000.** Rollback: drop env/mount + `compose up -d web`.
+- **B3 mTLS terminator hardening** (`modules/mtls_terminator/entrypoint.sh`): TLS **1.3 floor** (`openssl-min-proto-version`, env-tunable) + opt-in client-CN pin (`DRONE_MTLS_CLIENT_CN`). *Validated:* TLS1.2→`tlsv1 alert protocol version` (refused); TLS1.3→`TLS_AES_256_GCM_SHA384`; no-cert→exit 56. **Ground note:** terminator is now TLS-1.3-only — the #55 mTLS client must negotiate 1.3; share your client cert CN to enable CN-pinning. F5 (revocation) → use short-lived certs + CRL/OCSP (operational, staged).
+
 Pending user action (only-you items): **revoke/rotate the GitHub PAT** then we scrub the remote URL. ELRS `translator` health shows degraded only because the **ESP is not connected** (no RF feed) — unrelated to these changes; revisit when ESP is reconnected.
