@@ -34,7 +34,9 @@ services:
       DRONE_MTLS: "${DASH_MTLS:-0}"
       DRONE_MTLS_PORT: "8444"
       DRONE_MTLS_TARGET: "127.0.0.1:5000"
-      DRONE_MTLS_CLIENT_CN: "nova-operator"
+      # No single-CN pin: ANY device cert chaining to the dashboard CA is accepted
+      # ("any device with keys"). Per-device certs via scripts/mk_dashboard_pki.sh
+      # issue <device>. Revocation = short-lived certs / nginx-front (socat has no CRL).
       DRONE_TLS_CA: /etc/drone/dash/ca.crt
       DRONE_TLS_CERT: /etc/drone/dash/server.crt
       DRONE_TLS_KEY: /etc/drone/dash/server.key

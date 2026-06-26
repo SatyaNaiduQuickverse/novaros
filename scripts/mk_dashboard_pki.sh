@@ -1,38 +1,63 @@
 #!/bin/bash
-# Dashboard PKI generator (SEC B2) — mTLS for the browser dashboard.
+# Dashboard PKI (SEC B2) — mTLS for the browser dashboard, PER-DEVICE certs.
 #
-# Creates a per-device dashboard CA + :8444-terminator server cert + an operator
-# browser client cert (PKCS#12) under /etc/drone/dash. P-384 / SHA-384
-# (CNSA-classical). This CA is SEPARATE from the Nova Fibre CA (machine control
-# plane, key on the ground): it secures human/browser access and its key lives
-# on the drone (0600). Fleet provisioning runs this once per device.
+# The dashboard (:5000 via mTLS :8444) is for ANY device that holds a key. Each
+# device gets its OWN client cert signed by a per-device dashboard CA; the
+# terminator accepts any cert chaining to that CA (no single-CN pin), so adding a
+# device = issue a cert, no server change. P-384 / SHA-384 (CNSA-classical). This
+# CA's key lives on the drone (human/browser access) — separate from the Nova
+# Fibre CA (machine control plane, key on the ground).
 #
-# Usage:  sudo DASH_SANS="IP:100.81.21.121,IP:192.168.1.55,..." bash mk_dashboard_pki.sh
-# (DASH_SANS optional; sensible default below. Re-running regenerates the PKI.)
+# Usage (run as root):
+#   mk_dashboard_pki.sh init                 # create CA + :8444 server cert (idempotent)
+#   mk_dashboard_pki.sh issue <device> [days]# per-device browser cert + .p12 (default 365)
+#   mk_dashboard_pki.sh                       # back-compat: init + issue "operator" (825d)
+#
+# Revocation note: socat (the terminator) cannot enforce a CRL. To revoke a
+# device, either (a) issue SHORT-lived certs and let them expire, or (b) rotate
+# the dashboard CA + re-issue, or (c) front :8444 with nginx/stunnel for real
+# CRL/OCSP (durable path). Prefer short-lived per-device certs operationally.
 set -euo pipefail
 D=${DASH_DIR:-/etc/drone/dash}
 SANS=${DASH_SANS:-IP:100.81.21.121,IP:192.168.1.55,IP:192.168.50.10,IP:127.0.0.1,DNS:raspberrypi,DNS:novadrone-dashboard}
-mkdir -p "$D"; cd "$D"; umask 077
 
-openssl ecparam -name secp384r1 -genkey -noout -out ca.key
-openssl req -x509 -new -key ca.key -sha384 -days 3650 -out ca.crt -subj "/O=Nova/CN=Nova Dashboard CA"
+init_ca_server() {
+  mkdir -p "$D"; cd "$D"; umask 077
+  if [ ! -f ca.key ]; then
+    openssl ecparam -name secp384r1 -genkey -noout -out ca.key
+    openssl req -x509 -new -key ca.key -sha384 -days 3650 -out ca.crt -subj "/O=Nova/CN=Nova Dashboard CA"
+    chmod 600 ca.key; chmod 644 ca.crt
+    echo "[dash-pki] created dashboard CA"
+  else
+    echo "[dash-pki] dashboard CA exists — keeping it (existing device certs stay valid)"
+  fi
+  openssl ecparam -name secp384r1 -genkey -noout -out server.key
+  openssl req -new -key server.key -sha384 -out server.csr -subj "/O=Nova/CN=novadrone-dashboard"
+  openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -sha384 \
+      -days 825 -out server.crt -extfile <(printf 'subjectAltName=%s\n' "$SANS")
+  chmod 600 server.key; chmod 644 server.crt; rm -f server.csr
+  echo "[dash-pki] server cert ready ($D/server.crt)"
+}
 
-openssl ecparam -name secp384r1 -genkey -noout -out server.key
-openssl req -new -key server.key -sha384 -out server.csr -subj "/O=Nova/CN=novadrone-dashboard"
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -sha384 \
-    -days 825 -out server.crt -extfile <(printf 'subjectAltName=%s\n' "$SANS")
+issue_device() {
+  name=$1; days=${2:-365}; cd "$D"; umask 077
+  [ -f ca.key ] || { echo "[dash-pki] run 'init' first"; exit 1; }
+  openssl ecparam -name secp384r1 -genkey -noout -out "dev-$name.key"
+  openssl req -new -key "dev-$name.key" -sha384 -out "dev-$name.csr" -subj "/O=Nova/CN=$name"
+  openssl x509 -req -in "dev-$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -sha384 \
+      -days "$days" -out "dev-$name.crt"
+  pass=$(openssl rand -hex 12)
+  openssl pkcs12 -export -inkey "dev-$name.key" -in "dev-$name.crt" -certfile ca.crt \
+      -name "Nova device: $name" -out "dev-$name.p12" -passout "pass:$pass"
+  printf '%s\n' "$pass" > "dev-$name.p12.pass"
+  chmod 600 "dev-$name.key" "dev-$name.p12" "dev-$name.p12.pass"; chmod 644 "dev-$name.crt"
+  rm -f "dev-$name.csr"
+  echo "[dash-pki] issued device '$name' -> $D/dev-$name.p12 (passphrase in dev-$name.p12.pass), valid ${days}d"
+}
 
-openssl ecparam -name secp384r1 -genkey -noout -out client.key
-openssl req -new -key client.key -sha384 -out client.csr -subj "/O=Nova/CN=nova-operator"
-openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -sha384 -days 825 -out client.crt
-P12PASS=$(openssl rand -hex 12)
-openssl pkcs12 -export -inkey client.key -in client.crt -certfile ca.crt \
-    -name "Nova Operator (drone dashboard)" -out operator.p12 -passout "pass:$P12PASS"
-printf '%s\n' "$P12PASS" > operator.p12.pass
-
-chmod 600 ca.key server.key client.key operator.p12 operator.p12.pass
-chmod 644 ca.crt server.crt client.crt
-rm -f ./*.csr
-echo "[dash-pki] $D ready. Import operator.p12 (passphrase in operator.p12.pass) into the browser."
-openssl verify -CAfile ca.crt server.crt
-openssl verify -CAfile ca.crt client.crt
+case "${1:-default}" in
+  init)    init_ca_server ;;
+  issue)   issue_device "${2:?device name}" "${3:-365}" ;;
+  default) init_ca_server; issue_device operator 825 ;;
+  *) echo "usage: $0 [init | issue <device> [days]]"; exit 1 ;;
+esac

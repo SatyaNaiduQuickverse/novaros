@@ -104,4 +104,16 @@ fix curl|bash installer integrity. (Tracked; not in this app-logic pass.)
 2. Import `operator.p12` into the browser/OS keystore (one-time).
 3. Browse `https://<drone>:8444/` → browser presents the cert → dashboard loads; the JS still attaches the API token.
 
+### 2026-06-27 — B2 per-device dashboard certs ("any device with keys")
+The dashboard is a general control surface for ANY device holding a key (not
+ground-specific; ground uses direct app control via :8443). So:
+- `scripts/mk_dashboard_pki.sh` now does `init` (CA+server) + `issue <device> [days]`
+  → a per-device browser cert/`.p12` signed by the dashboard CA.
+- `dash-terminator`: dropped the single-CN pin → accepts ANY cert chaining to the
+  dashboard CA. Add a device = issue a cert, no server change.
+- *Validated:* `tablet-01` + `laptop-anil` → 200; original operator cert still 200;
+  a cert from a different CA (Nova Fibre control) → rejected (56); no-cert → 56.
+- **Revocation:** socat has no CRL — use short-lived per-device certs (`issue <d> <days>`)
+  now; durable per-device revocation = front :8444 with nginx/stunnel (CRL/OCSP) — staged.
+
 Pending user action (only-you items): **revoke/rotate the GitHub PAT** then we scrub the remote URL. ELRS `translator` health shows degraded only because the **ESP is not connected** (no RF feed) — unrelated to these changes; revisit when ESP is reconnected.
