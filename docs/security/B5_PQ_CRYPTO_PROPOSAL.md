@@ -1,6 +1,21 @@
-# B5 — Post-Quantum / CNSA-2.0 Crypto Upgrade — PROPOSAL (drone-side draft)
+# B5 — Post-Quantum / CNSA-2.0 Crypto Upgrade
 
-Status: **DRAFT for ground ratification.** This is the contract both sides must
+## ✅ RATIFIED 2026-06-27 (drone ↔ groundpi) — final spec
+- **Option A** (additive PQ rekey after the audited Noise_KK handshake).
+- **Suite / prologue v2 (byte-exact):** `Nova Secure Channel v2 / Noise_KK_25519_AESGCM_SHA512 + MLKEM1024-rekey`.
+  - Handshake: **Noise_KK_25519_AESGCM_SHA512** (SHA-384 isn't a legal Noise hash; SHA-512 ≥384-bit, CNSA-fine).
+  - PQ rekey: **HKDF-SHA384(salt=h_noise, IKM=ss_mlkem, info="Nova PQ rekey v1", L=64)** → `k_i2r=okm[0:32]`, `k_r2i=okm[32:64]`, nonces reset 0. (Salt = Noise handshake hash `h_noise` → binds the transcript, closes substitution.)
+- **KEM:** ephemeral **ML-KEM-1024** (FIPS 203), PQ forward secrecy. Sizes pub/ct=1568B, ss=32B, seed=64B.
+- **Lib (this link is Python↔Python):** **PyCA `cryptography` native ML-KEM** (≥45, OpenSSL ≥3.5) — **no liboqs, no BouncyCastle here.** (Validated: `cryptography.hazmat.primitives.asymmetric.mlkem.MLKEM1024PrivateKey`; `pub.encapsulate()->(ss32,ct1568)`; `priv.decapsulate(ct)->ss32`; round-trip OK on OpenSSL 3.5+.) BouncyCastle is for the groundpi↔app (Kotlin) links — **phase 2**.
+- **FIPS:** not CMVP-gated; correct CNSA-2.0 algorithms now behind a provider seam so a validated module can drop in later.
+- **Flow:** transport up → init→resp `MLKEM_PUBKEY`(1568B) → resp→init `MLKEM_CT`(1568B) → both rekey → `PQ_CONFIRM` under k′ or **fail-closed**. v2 advertised; either side lacking it → stay v1 (no silent downgrade once both require v2).
+- **Latency:** one-time at connect only; steady-state stays AES-256-GCM (HW-accel on Pi 5). BLE: drop inter-fragment pacing for the ~3 KB PQ records (fewer larger writes at MTU 517) so setup stays snappy. No per-command change.
+- **Interop vectors:** `docs/security/b5_test_vectors.json` (mirrored both repos) — library-agnostic HKDF-SHA384 rekey vector + ML-KEM-1024 against NIST FIPS-203 KAT.
+- **Rollout:** both build behind a v2 flag → unit+KAT+transcript vector → cross-box bench interop (props off, disarmed) → flip v2-required together → retire v1. Reversible, lockstep.
+
+---
+
+Status (original): **DRAFT for ground ratification.** This is the contract both sides must
 implement byte-identically (like 2B's PROTOCOL.md + test_vectors.json). Nothing
 is implemented yet — implementation follows agreement + vetted-lib selection +
 interop test. Version-flagged + lockstep rollout (never one-sided).

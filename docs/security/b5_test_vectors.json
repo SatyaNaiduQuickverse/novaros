@@ -1,0 +1,24 @@
+{
+  "_comment": "B5 hybrid PQ rekey interop vectors — MIRRORED in both repos (drone nova_sec + groundpi). The rekey vector is library-agnostic (pure HKDF-SHA384) so it pins cross-impl agreement without needing ML-KEM determinism. The ML-KEM-1024 primitive itself is validated against the NIST FIPS-203 KAT (both PyCA cryptography and BouncyCastle are FIPS-203 compliant → same results).",
+  "suite": "Nova Secure Channel v2 / Noise_KK_25519_AESGCM_SHA512 + MLKEM1024-rekey",
+  "mlkem": {
+    "alg": "ML-KEM-1024 (FIPS 203)",
+    "sizes_bytes": {"public_key": 1568, "ciphertext": 1568, "shared_secret": 32, "private_seed": 64},
+    "pyca_api": "cryptography.hazmat.primitives.asymmetric.mlkem.MLKEM1024PrivateKey; pub.encapsulate()->(ss32, ct1568); priv.decapsulate(ct)->ss32",
+    "kat": "validate against NIST FIPS-203 ML-KEM-1024 KAT in each repo"
+  },
+  "rekey_vector": {
+    "name": "nova-pq-rekey-v1",
+    "derivation": "okm = HKDF-SHA384(salt=h_noise, IKM=ss_mlkem, info='Nova PQ rekey v1', L=64); k_i2r=okm[0:32]; k_r2i=okm[32:64]; both transport nonces reset to 0",
+    "inputs": {
+      "salt_h_noise_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "ikm_ss_mlkem_hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+      "info_ascii": "Nova PQ rekey v1"
+    },
+    "expected": {
+      "okm64_hex": "2691a328602b9091b29b687feb82e7bc7fa45533f8873986d121913edf0094236f4417faacacafeaa7b84e7058135fc4df14486cadf4b366d1fb0c2283a8adb8",
+      "k_i2r_hex": "2691a328602b9091b29b687feb82e7bc7fa45533f8873986d121913edf009423",
+      "k_r2i_hex": "6f4417faacacafeaa7b84e7058135fc4df14486cadf4b366d1fb0c2283a8adb8"
+    }
+  }
+}
