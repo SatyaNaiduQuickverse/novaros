@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir \
         httpx==0.27.2 \
         websockets==13.1 \
         dbus-fast==2.24.4 \
-        cryptography==43.0.0 \
+        cryptography==49.0.0 \
         dissononce==0.34.3
 
 WORKDIR /app
