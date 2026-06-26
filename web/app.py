@@ -4,6 +4,8 @@ Web control panel for NovaROS drone.
 Proxies API calls to FastAPI backend with server-side timestamps.
 """
 
+import os
+import hmac
 import time
 import requests as http
 from flask import Flask, render_template, request, jsonify, Response
@@ -13,6 +15,30 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.auto_reload = True
 API = "http://localhost:8080"
 VISION = "http://localhost:8081"
+
+# --- Optional bearer auth on the control surface (SEC C1, DUAL-MODE) ----------
+# web-control is the unauthenticated proxy to the drone control API. This adds
+# an opt-in token gate WITHOUT cutting off the tablet: if WEB_AUTH_TOKEN is unset
+# (default) behaviour is unchanged; once set, every /api/* and /vision* request
+# must present it (Authorization: Bearer <t> or X-Auth-Token: <t>). Flip it on in
+# lockstep with the tablet/app config (see HARDENING_LOG B1). Constant-time
+# compare; the page shell ("/") stays open so the UI can load and prompt.
+WEB_AUTH_TOKEN = os.environ.get("WEB_AUTH_TOKEN", "").strip()
+_PROTECTED_PREFIXES = ("/api/", "/vision")
+
+
+@app.before_request
+def _require_auth():
+    if not WEB_AUTH_TOKEN:
+        return  # dual-mode: gate disabled until provisioned (tablet unaffected)
+    if not request.path.startswith(_PROTECTED_PREFIXES):
+        return
+    tok = request.headers.get("X-Auth-Token", "")
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        tok = auth[7:]
+    if not (tok and hmac.compare_digest(tok, WEB_AUTH_TOKEN)):
+        return jsonify({"error": "unauthorized"}), 401
 
 
 @app.route("/")
