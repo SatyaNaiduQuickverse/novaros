@@ -1,4 +1,6 @@
-FROM python:3.13-slim
+# Digest-pinned (SEC supply-chain): reproducible + can't be hijacked by a re-tagged
+# upstream. Bump deliberately (re-pull + update the digest).
+FROM python:3.13-slim@sha256:2b7445fb71ca9cb15e9aab053fe8cb3162796f8e1d92ada12a49c766a811bc1e
 
 # bluez gives us hciconfig + the BlueZ daemon's CLI tools (only needed
 # inside the container if we ever want to debug from a shell;  the
