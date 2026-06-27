@@ -13,6 +13,13 @@ services:
       - ./entrypoint.sh:/entrypoint.sh:ro
     environment:
       - ROS_DOMAIN_ID=0
+      # SEC B6: confine the ROS 2 / DDS graph to loopback. All ROS nodes
+      # (mavros_node + the drone-control telemetry node) are co-located in this
+      # host-net container, so they keep talking over 127.0.0.1; off-host
+      # discovery (was 0.0.0.0:7400+ on the tailnet/LAN) is cut, so no
+      # unauthenticated node can join the graph and command MAVROS. Full SROS2
+      # (per-node certs + encryption) is the staged defense-in-depth on top.
+      - ROS_LOCALHOST_ONLY=1
       # Dev mode: skip MAVROS / FC requirement so we can work on camera +
       # VTX path without the Pixhawk plugged in. Set back to "1" (or
       # remove this line) for production / actual flight.

@@ -73,6 +73,16 @@ dropped even the 48B msg2 under churn) + ground **512-octet chunk cap** (BLE Cor
 Spec char-value limit) + Write-WITH-Response for ≥MTU records + fast-retry. Posture:
 `DRONE_BLE_PQ=1`. Remaining: joint persist-v2 / retire-v1 cutover decision.
 
+### 2026-06-27 — B6 (ROS bus) part 1: confine DDS to loopback ✅
+The ROS 2 / DDS graph was bound to 0.0.0.0 (ports 7400+) on a host-net container,
+domain 0 — any tailnet/LAN node could join the graph, pub/sub MAVROS topics, call
+services, read params. Fix: ROS_LOCALHOST_ONLY=1 on drone-control (all ROS nodes —
+mavros_node + telemetry — are co-located, so they keep talking over 127.0.0.1).
+Validated: DDS now 127.0.0.1-only (none on 0.0.0.0 / tailnet), mavros↔telemetry
+still serve real FC data, :8080 up. Closes the core B6 exposure with no SROS2 risk.
+Full SROS2 (per-node certs + AES-GCM on the wire + access-control) = staged
+defense-in-depth (needs a canary window — can touch MAVROS).
+
 ## B. Staged — coordinated drone↔ground change (your go required)
 | ID | Item | Why staged |
 |----|------|-----------|
