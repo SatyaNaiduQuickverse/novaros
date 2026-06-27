@@ -149,3 +149,73 @@ ground-specific; ground uses direct app control via :8443). So:
   now; durable per-device revocation = front :8444 with nginx/stunnel (CRL/OCSP) — staged.
 
 Pending user action (only-you items): **revoke/rotate the GitHub PAT** then we scrub the remote URL. ELRS `translator` health shows degraded only because the **ESP is not connected** (no RF feed) — unrelated to these changes; revisit when ESP is reconnected.
+
+### 2026-06-28 — AR (application-layer at-rest encryption for proprietary tuning)
+Scope clarified by mapping: the codebase persists NO plaintext calibration/tuning
+data files — the IP is in hardcoded SOURCE CONSTANTS (landing PID, RC feel curves,
+RF tuning). So "encrypt-at-rest" = externalize crown-jewel constants to an encrypted
+blob loaded at startup. Application layer only; key-on-card residual delegated to the
+hardware track. Full detail: `docs/security/AT_REST.md`.
+- **AR1 primitive** (`ros2/src/drone_control/drone_control/secure_store.py`): AES-256-GCM
+  + HKDF-SHA384 per-label subkeys; versioned `NOVAENC1` blob (magic doubles as a
+  derivation watermark); header AAD-bound. Master key `/etc/drone/atrest/master.key`
+  0600 (NSC key-storage model). *Validated:* round-trip + adversarial (wrong key,
+  tampered CT, tampered AAD, label mismatch, bad magic) all fail-closed — host AND
+  in-container runtime crypto.
+- **AR2 CLI** (`scripts/nova_atrest.py`): `init-key`/`encrypt`/`decrypt`/`status` —
+  the plaintext-master→blob workflow (source/release split). *Validated:* full
+  init→encrypt→status→decrypt cycle; refuses key clobber; wrong-label decrypt → error.
+- **AR3 first consumer** (`precision_land.py` + `secure_store.load_tuning`): landing
+  gains load from `/etc/drone/atrest/precision_land.blob` IF provisioned, else
+  in-source defaults. **Fail-safe by construction** — no blob / bad key / tamper / bad
+  JSON / junk values ⇒ in-source defaults; never raises; call site try/except-wrapped.
+  **Currently DORMANT** (no blob/key on disk) ⇒ behaviour byte-identical, no compose
+  change. *Validated:* stubbed integration (no-blob→identical PID, valid→override,
+  tamper→fail-safe); both files compile in live container; live drone-control healthy
+  & unaffected (API up, no new errors, loader dormant).
+- **AR4 docs** (`docs/security/AT_REST.md`): blob format, key/rollback, dev workflow
+  (edit-via-master), provisioning steps, and the operator-gated "scrub source defaults
+  to actually hide values" step (with .git-exclusion + flight-safety notes).
+- **Functionality impact: NONE.** Dormant loader, fail-safe fallback, no wire/GATT
+  change, no groundpi coordination. Turning it on is opt-in per unit; hiding values is
+  a separate signed-off step. Rollback: delete blob/key → defaults.
+
+### 2026-06-28 — AR continued (virtual_tx + live end-to-end proof)
+- **AR5 live restart validation:** drone-control restarted to load the wired
+  `precision_land`+`secure_store`; RestartCount=0, no import/secure_store errors,
+  FC reconnected & disarmed, `/land/config`+`/control/config` byte-identical to
+  pre-change baseline (the file diff was key-ordering only).
+- **AR6 type-preserving loader + virtual_tx:** `load_tuning` now preserves the
+  default's type (PWM ints stay int) and only overrides numeric non-bool defaults.
+  Wired the dormant fail-safe override into `VirtualTXConfig` (RC feel curves:
+  expo/smoothing/deadzone/rate-limit/PWM). Left DORMANT (no blob) — live manual
+  path, provision only with chosen flight-safe values.
+- **AR7 committed tests** (`test_secure_store.py`): 10 standalone tests
+  (primitive + fail-closed + load_tuning branches + int/float preservation);
+  10/10 pass host AND in-container.
+- **AR8 provisioning + live proof:** added `/etc/drone/atrest:ro` mount to the
+  drone service (mirrors the sros2 mount; Docker auto-creates the dir on units
+  without it ⇒ dormant-safe). Generated master key (0600) + provisioned the
+  `precision_land` blob. **Proved the live encrypted path:** a distinct KP=0.999
+  blob surfaced at `/land/config` after restart (startup decrypt confirmed), then
+  restored to real defaults (all gains == defaults). drone-control healthy
+  throughout, behaviour identical.
+- **Functionality impact: NONE.** precision_land now runs on the encrypted blob
+  (values == defaults); virtual_tx dormant; fail-safe everywhere. Remaining to
+  ACTUALLY hide values: operator-gated source-default scrub (see AT_REST.md).
+  Uncommitted working tree; certs/keys under /etc/drone only.
+
+### 2026-06-28 — AR final state: DORMANT by deliberate call (the .git reality)
+Verified `bootstrap.sh` provisions units via `git clone` ⇒ every field SD carries
+the **full `.git` history**, so the real tuning constants are readable via
+`git log -p` regardless of the working tree. **Scrubbing source defaults is
+therefore theater** until the release process stops shipping `.git`+plaintext AND
+the hardware track seals `master.key` (secure-boot + per-device disk encryption).
+Decision: do NOT scrub; deprovisioned the live blob/key back to a clean DORMANT
+baseline (in-source defaults, no key dependency). Validated: drone-control
+restarted, KP=0.35 / roll_expo=0.3 (in-source), RestartCount=0, FC reconnected
+(STABILIZE). The at-rest mechanism is COMPLETE + proven + hardware-composable;
+genuine app-layer value today = encrypting any FUTURE runtime-generated/persisted
+secret (not in git). Activation checklist (release-without-.git → seal key →
+per-module scrub) documented in `docs/security/AT_REST.md`. Uncommitted working
+tree; no certs/keys in git.

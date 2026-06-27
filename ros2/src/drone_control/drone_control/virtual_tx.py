@@ -417,6 +417,23 @@ class VirtualTXNode(Node):
 
 # Module-level singleton
 _config = VirtualTXConfig()
+
+# At-rest tuning override (SEC-AR6). If an encrypted blob is provisioned
+# (/etc/drone/atrest/virtual_tx.blob + master key), the proprietary RC feel
+# curves (expo/smoothing/deadzone/rate-limit/PWM) load from it; otherwise the
+# in-source dataclass defaults are used UNCHANGED. Fail-safe by construction
+# (see secure_store.load_tuning) — a missing/broken blob can never alter the
+# control feel. Type-preserving (PWM ints stay int). Wrapped so import can never
+# fail. THIS IS THE LIVE MANUAL-CONTROL PATH — fail-safe is non-negotiable.
+try:
+    import dataclasses as _dc
+    import secure_store as _ss
+    _ov = _ss.load_tuning("virtual_tx", _dc.asdict(_config))
+    for _k, _v in _ov.items():
+        setattr(_config, _k, _v)
+except Exception:  # pragma: no cover — belt-and-suspenders; defaults already set
+    pass
+
 _state = TXState()
 _node: Optional[VirtualTXNode] = None
 _running = False

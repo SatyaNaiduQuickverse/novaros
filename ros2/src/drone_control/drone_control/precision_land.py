@@ -14,6 +14,7 @@ from typing import Optional
 import telemetry
 import camera
 import virtual_tx
+import secure_store
 
 # --- PID gains (per axis) ---
 KP = 0.35           # proportional: response strength
@@ -87,6 +88,18 @@ _DEFAULTS = {
 
 _TUNABLE = {"KP", "KI", "KD", "I_LIMIT", "EMA_ALPHA", "CENTER_THRESHOLD",
             "LAND_BOX_RATIO", "SEARCH_TIMEOUT", "DESCENT_STEP", "MIN_DESCENT_STEP"}
+
+
+# At-rest tuning override (SEC-AR3). If an encrypted blob is provisioned
+# (/etc/drone/atrest/precision_land.blob + master key), the proprietary landing
+# gains load from it; otherwise the in-source defaults above are used UNCHANGED.
+# Fail-safe by construction (see secure_store.load_tuning) — a missing or broken
+# blob can never alter flight behaviour. Wrapped so import can never fail.
+try:
+    for _k, _v in secure_store.load_tuning("precision_land", _DEFAULTS).items():
+        globals()[_k] = _v
+except Exception:  # pragma: no cover — belt-and-suspenders; literals already set
+    pass
 
 
 def get_config() -> dict:

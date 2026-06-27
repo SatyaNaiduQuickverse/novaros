@@ -12,6 +12,7 @@ services:
       - ./src:/ros2_ws/src:ro
       - ./entrypoint.sh:/entrypoint.sh:ro
       - /etc/drone/sros2:/etc/drone/sros2:ro   # SEC B6: SROS2 keystore (root-only)
+      - /etc/drone/atrest:/etc/drone/atrest:ro # SEC AR: at-rest tuning key+blobs (root-only; dormant if absent)
     environment:
       - ROS_DOMAIN_ID=0
       # SEC B6 part 2: SROS2 / DDS-Security — per-node identity + signed
