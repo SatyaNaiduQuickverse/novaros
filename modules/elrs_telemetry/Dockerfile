@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:2b7445fb71ca9cb15e9aab053fe8cb3162796f8e1d92ada12a49c766a811bc1e
 
 # pyserial talks to the ESP32 over USB-CDC. flask + flask_sock provide
 # the REST + WebSocket surface. Nothing else is needed at runtime.

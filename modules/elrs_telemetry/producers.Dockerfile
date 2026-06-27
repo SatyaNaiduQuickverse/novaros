@@ -10,7 +10,7 @@
 # The producers POST to elrs-telemetry's /telemetry/raw on localhost:5003 and
 # read drone-control's /telemetry/* on localhost:8080 — both reachable when
 # the container runs with network_mode: host.
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:2b7445fb71ca9cb15e9aab053fe8cb3162796f8e1d92ada12a49c766a811bc1e
 
 WORKDIR /app
 
