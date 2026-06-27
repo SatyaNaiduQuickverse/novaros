@@ -265,11 +265,21 @@ class BleServer:
             write_cb=self._on_request_bytes,
         )
 
-        # Secure mode drops the `read` flag (no cached-response read surface);
-        # ciphertext-only notify. Plaintext mode keeps the original flags.
+        # Response-char delivery mode:
+        #  - v2 (PQ): INDICATE — ACKed at the ATT layer, so msg2 + the large
+        #    ML-KEM records can't silently drop the way plain notify did under
+        #    reconnect churn (B5 rugged fix; the drone→ground reliability half).
+        #  - v1 secure: notify (fast; small request/response, proven).
+        #  - plaintext: read + notify (legacy).
+        if self._secure_enabled and self._secure_pq:
+            resp_flags = ["indicate"]
+        elif self._secure_enabled:
+            resp_flags = ["notify"]
+        else:
+            resp_flags = ["read", "notify"]
         self._char_response = gatt.GattCharacteristic(
             uuid=CHAR_RESPONSE_UUID,
-            flags=["notify"] if self._secure_enabled else ["read", "notify"],
+            flags=resp_flags,
             service_path=gatt.SERVICE_PATH,
         )
 
