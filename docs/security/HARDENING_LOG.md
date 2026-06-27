@@ -83,6 +83,18 @@ still serve real FC data, :8080 up. Closes the core B6 exposure with no SROS2 ri
 Full SROS2 (per-node certs + AES-GCM on the wire + access-control) = staged
 defense-in-depth (needs a canary window — can touch MAVROS).
 
+### 2026-06-27 — B6 part 2: full SROS2 / DDS-Security ENFORCE ✅ DONE
+Keystore (`scripts/mk_sros2_keystore.sh` → `/etc/drone/sros2/keystore`, mounted ro):
+per-node PKI-DH identity + signed least-privilege permissions (auto-generated from
+the live graph, 663-line policy) + governance with data+metadata=ENCRYPT (AES-GCM),
+rtps=SIGN, discovery-protection on. drone-control env: ROS_SECURITY_ENABLE=true,
+STRATEGY=**Enforce**, ENCLAVE_OVERRIDE=/. Brought up Permissive→validated→Enforce.
+**Validated:** telemetry + /params service call + /modes all flow under Enforce,
+0 access-control denials, FC connected/STABILIZE — no breakage. CA private keys
+moved OFFLINE (`/etc/drone/sros2-ca-offline`, NOT mounted) so a container
+compromise can't steal the signing CA; cold-start re-validated without them.
+Rollback: ROS_SECURITY_ENABLE=false. **B6 COMPLETE** (part 1 loopback + part 2 SROS2).
+
 ## B. Staged — coordinated drone↔ground change (your go required)
 | ID | Item | Why staged |
 |----|------|-----------|

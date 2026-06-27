@@ -11,8 +11,17 @@ services:
       - /dev:/dev
       - ./src:/ros2_ws/src:ro
       - ./entrypoint.sh:/entrypoint.sh:ro
+      - /etc/drone/sros2:/etc/drone/sros2:ro   # SEC B6: SROS2 keystore (root-only)
     environment:
       - ROS_DOMAIN_ID=0
+      # SEC B6 part 2: SROS2 / DDS-Security — per-node identity + signed
+      # permissions + AES-GCM on the wire. Brought up PERMISSIVE first (security
+      # loads but won't hard-fail comms) to validate, then flipped to Enforce.
+      # Rollback: set ROS_SECURITY_ENABLE=false (back to plaintext loopback DDS).
+      - ROS_SECURITY_ENABLE=true
+      - ROS_SECURITY_STRATEGY=Enforce
+      - ROS_SECURITY_KEYSTORE=/etc/drone/sros2/keystore
+      - ROS_SECURITY_ENCLAVE_OVERRIDE=/
       # SEC B6: confine the ROS 2 / DDS graph to loopback. All ROS nodes
       # (mavros_node + the drone-control telemetry node) are co-located in this
       # host-net container, so they keep talking over 127.0.0.1; off-host
