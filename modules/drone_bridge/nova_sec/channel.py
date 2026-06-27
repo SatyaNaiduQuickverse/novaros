@@ -30,6 +30,12 @@ state machine (KK is exactly two handshake messages).
 
 from __future__ import annotations
 
+import logging as _logging
+import os as _os
+
+_clog = _logging.getLogger("drone_bridge.nova_sec.channel")
+_CDBG = _os.environ.get("NOVA_PQ_DEBUG", "") not in ("", "0", "false", "False")
+
 from dissononce.processing.impl.handshakestate import HandshakeState
 from dissononce.processing.impl.symmetricstate import SymmetricState
 from dissononce.processing.impl.cipherstate import CipherState
@@ -282,6 +288,9 @@ class RecordReader:
                 raise FramingError("zero-length record")
             end = LEN_PREFIX + length
             if len(self._buf) < end:
+                if _CDBG:
+                    _clog.warning("PQ-DBG RecordReader WAIT len-prefix=%d have=%d (head=%s)",
+                                  length, len(self._buf), bytes(self._buf[:4]).hex())
                 break
             ciphertext = bytes(self._buf[LEN_PREFIX:end])
             del self._buf[:end]

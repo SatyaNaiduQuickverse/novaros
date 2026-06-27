@@ -55,6 +55,11 @@ services:
       # across recreate/reboot; the groundpi stays secure too). Roll back in
       # lockstep with the groundpi via:  DRONE_BLE_SECURE=0 docker compose up -d
       DRONE_BLE_SECURE:  "${DRONE_BLE_SECURE:-1}"
+      # B5 post-quantum v2 (hybrid X25519+ML-KEM-1024). Default OFF = v1; flip to 1
+      # in LOCKSTEP with the groundpi (GROUNDPI_NSC_V2=1) — a v2/v1 mismatch
+      # fail-closes the handshake (no plaintext). Cutover: DRONE_BLE_PQ=1 up -d.
+      DRONE_BLE_PQ:      "${DRONE_BLE_PQ:-0}"
+      NOVA_PQ_DEBUG:     "${NOVA_PQ_DEBUG:-0}"   # bench-only B5 interop diff logging
       DRONE_NSC_KEY:     /etc/drone/nsc/drone.key
       DRONE_NSC_PEERS:   /etc/drone/nsc/peers
 

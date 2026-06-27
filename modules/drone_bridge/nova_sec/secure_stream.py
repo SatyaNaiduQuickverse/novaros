@@ -117,6 +117,8 @@ class SecureStream:
             if not chunk:
                 continue  # transient empty poll
             buf += chunk
+            if _PQ_DEBUG:
+                _log.warning("PQ-DBG _read_exact +%d = %d/%d", len(chunk), len(buf), n)
         if len(buf) > n:
             self._carry = bytes(buf[n:]) + self._carry
         return bytes(buf[:n])
@@ -149,9 +151,17 @@ class SecureStream:
         else:
             peer_pub = await self._read_exact(pq.MLKEM_PUBKEY_LEN)
             ct, ss = pq.mlkem_encapsulate(peer_pub)
-            await self.write(ct)
             if _PQ_DEBUG:
+                n_before = getattr(ch._cs_send, "_nonce", "?")
+                framed = ch.encrypt(ct)                  # u16 len + ciphertext (one record)
+                cipher = framed[2:]                      # exactly what the peer decrypts
+                _log.warning("PQ-DBG resp CT-SEND framed=%d cipher=%d nonce=%s sha16=%s head=%s tail=%s",
+                             len(framed), len(cipher), n_before, _hp(cipher),
+                             cipher[:8].hex(), cipher[-8:].hex())
+                await self._inner.write(framed)
                 _log.warning("PQ-DBG resp pubkey=%s ct=%s ss=%s", _hp(peer_pub), _hp(ct), _hp(ss))
+            else:
+                await self.write(ct)
         self._ch.pq_rekey(ss)                                     # rekey both directions
         await self.write(pq.PQ_CONFIRM)                           # under k' (new keys)
         peer_confirm = await self._read_exact(len(pq.PQ_CONFIRM))

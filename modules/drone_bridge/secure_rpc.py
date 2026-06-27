@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import struct
 from typing import Awaitable, Callable, Iterator, List
 
@@ -27,6 +28,7 @@ from .nova_sec import NovaSecureChannel, SecureStream
 from .nova_sec.errors import NovaSecError
 
 log = logging.getLogger("drone_bridge.secure_rpc")
+_PQ_DBG = os.environ.get("NOVA_PQ_DEBUG", "") not in ("", "0", "false", "False")
 
 # DoS guards: bound how much an unauthenticated/peri-handshake central can make
 # us buffer. Normal traffic is a few hundred bytes per request; these ceilings
@@ -53,6 +55,9 @@ class GattByteStream:
         self._frag = max(1, frag_size)
 
     def feed(self, raw: bytes) -> None:
+        if _PQ_DBG:
+            log.warning("PQ-DBG GBS.feed +%dB qsize=%d head=%s",
+                        len(raw), self._q.qsize(), bytes(raw[:4]).hex())
         try:
             self._q.put_nowait(bytes(raw))
         except asyncio.QueueFull:
