@@ -63,6 +63,16 @@ Cutover steps (now drone-side only):
 Fleet note: Phase-2 provisioning generates `/etc/drone/web/api.token` per device
 and the golden-image compose carries the mount+env, so new drones ship enforced.
 
+### 2026-06-27 — B5 POST-QUANTUM CROSS-BOX VALIDATED ✅
+Hybrid **X25519 + ML-KEM-1024** (Noise_KK_25519_AESGCM_SHA512 + ML-KEM rekey) is
+live drone↔groundpi over BLE. Drone log proof: `_read_exact +1568` (full ML-KEM
+pubkey) → `CT-SEND` → `PQ_CONFIRM 18B` → `BLE NSC handshake ESTABLISHED` → 28
+encrypted `/telemetry/state` round-trips, **0 post-establish failures**. Landed by:
+drone **ACKed GATT indications** for the v2 response char (`d1214aa` — plain notify
+dropped even the 48B msg2 under churn) + ground **512-octet chunk cap** (BLE Core
+Spec char-value limit) + Write-WITH-Response for ≥MTU records + fast-retry. Posture:
+`DRONE_BLE_PQ=1`. Remaining: joint persist-v2 / retire-v1 cutover decision.
+
 ## B. Staged — coordinated drone↔ground change (your go required)
 | ID | Item | Why staged |
 |----|------|-----------|
