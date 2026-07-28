@@ -26,7 +26,10 @@ services:
     environment:
       # Stable by-id path — will not be stolen by the CubeOrange when it's
       # plugged back in (different USB serial).
-      - ELRS_SERIAL_DEVICE=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_8C:FD:49:11:26:40-if00
+      # Per-unit ESP path comes from a gitignored .env in this dir (written from
+      # /etc/nova/unit.env by scripts/gen_elrs_env.sh) so no per-drone edit lands
+      # in tracked source. The default keeps drone #1 working if .env is absent.
+      - ELRS_SERIAL_DEVICE=${ELRS_SERIAL_DEVICE:-/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_8C:FD:49:11:26:40-if00}
       - ELRS_PORT=5003
       # Token-bucket rate limit for telemetry POSTs. Raised to 200 Hz to allow
       # an internal stub producer to feed the new downlink Tx at packet rate
@@ -58,8 +61,9 @@ services:
       # Reads FC telemetry from drone-control HTTP. Override if drone-control
       # ever moves off localhost.
       - DRONE_CONTROL_URL=http://localhost:8080
-      # RC keeper rate. 10 Hz is sufficient to maintain ELRS Tx bind and
-      # leaves OTA budget for telemetry frames. The supervisor passes this
-      # through only to the RC keeper child.
-      - ELRS_PRODUCER_HZ=10
+      # RC keeper rate — how fast we refresh channel values into the Tx over
+      # UART. Set to 50 Hz to match the 50 Hz OTA rate so every OTA slot
+      # carries fresh RC (was 10 Hz, a bind-keeper rate). Only the RC keeper
+      # child reads this; the fc_* telemetry producers have their own rates.
+      - ELRS_PRODUCER_HZ=50
     restart: unless-stopped

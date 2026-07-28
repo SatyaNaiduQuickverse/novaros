@@ -140,7 +140,11 @@ up:
 	cd $(COMPOSE_ROS2_DIR) && docker compose up -d $(ROS2_PROD_SERVICES)
 	@echo ""
 	@echo "[up] starting elrs_telemetry + producers..."
-	cd $(COMPOSE_ELRS_DIR) && docker compose up -d
+	@if systemctl is-active --quiet elrs-telemetry.service 2>/dev/null; then \
+	  echo "[up] ELRS runs NATIVELY (systemd elrs-telemetry.service) — skipping container start to avoid a double serial-open (see docs/FLEET_PROVISIONING_AND_BOOT.md)"; \
+	else \
+	  ( cd $(COMPOSE_ELRS_DIR) && docker compose up -d ); \
+	fi
 	@echo ""
 	@echo "[up] starting drone_bridge..."
 	cd $(COMPOSE_BRIDGE_DIR) && docker compose up -d

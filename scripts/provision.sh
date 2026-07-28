@@ -68,6 +68,12 @@ bash "$HERE/install_udev_rules.sh" || warn "udev rule step had issues"
 phase "3/9  per-Pi hardware auto-config"
 bash "$HERE/configure_hardware.sh" || warn "hardware config had issues"
 
+# per-unit config file (/etc/nova/unit.env) — the fleet keystone. Captures the
+# per-drone values (ESP path, hostname, unique BLE name) so the committed codebase
+# runs unchanged on every unit. Additive; nothing reads it until later phases.
+phase "3b/9  per-unit config (/etc/nova/unit.env)"
+bash "$HERE/gen_unit_env.sh" || warn "unit.env generation had issues"
+
 # ── 4. VTX boot config (optional) ──────────────────────────────────────────
 # Uses the standalone enable_vtx.sh (same script used to enable VTX later).
 # No --reboot here — the final reboot prompt at the end covers it.
@@ -106,11 +112,28 @@ phase "8/9  build images (make build — long)"
 if make build; then ok "images built"
 else err "make build failed — cannot bring stack up"; FAILED=1; fi
 
+# ── 8b. fresh-boot preconditions (P0) + native ELRS ────────────────────────
+# These close the fresh-Pi failures: web runs open without a token; drone-control
+# restart-loops under Enforce with no keystore. Native ELRS is the fleet default
+# for the fast RF boot path — `make up` (phase 9) auto-skips the elrs container
+# when the native service is active, so there is no double serial-open.
+phase "8b/9  fresh-boot preconditions + native ELRS"
+bash "$HERE/gen_web_token.sh" || warn "web token generation had issues"
+if ! bash "$HERE/ensure_sros2_keystore.sh"; then
+    warn "SROS2 keystore NOT ready — drone-control will restart-loop under Enforce"
+    warn "  deliver a fleet keystore (NOVA_SROS2_SRC=...) or bake it into the image"
+fi
+if bash "$HERE/install_elrs_native.sh" setup; then ok "native ELRS active (fast RF boot path)"
+else warn "native ELRS setup failed — falling back to the elrs container via make up"; fi
+
 # ── 9. up ──────────────────────────────────────────────────────────────────
 phase "9/9  bring stack up (make up)"
 if [ "$FAILED" = 0 ]; then
     if make up; then ok "stack up"; else err "make up failed"; FAILED=1; fi
 else warn "skipping 'make up' due to earlier failure"; fi
+
+# fresh-boot readiness gate (advisory) — proves the P0 preconditions are met.
+bash "$HERE/fleet_preflight.sh" || warn "fleet preflight reported issues (see above)"
 
 # ── nova CLI on PATH ────────────────────────────────────────────────────────
 # Symlink the operator CLI so `nova ...` works system-wide (idempotent).

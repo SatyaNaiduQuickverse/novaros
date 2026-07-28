@@ -66,7 +66,21 @@ except Exception: sys.exit(1)
 http_code(){ curl -s -m 4 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null; }
 
 # Is a container running? prints running|<status>|absent
-container_state(){ docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null || echo absent; }
+container_state(){ local s; s=$(docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null); printf '%s' "${s:-absent}"; }
+
+# Service presence that is transport-agnostic: a service may run NATIVELY as a
+# systemd unit (<name>.service, e.g. the native ELRS bridge) OR as a Docker
+# container of the same base name. Prints running|<status>|absent. Native wins.
+svc_state(){ # $1 = name (unit base == container name)
+    if systemctl is-active --quiet "$1.service" 2>/dev/null; then echo running; return; fi
+    container_state "$1"
+}
+
+# Restart a service whether it is native (systemd) or Docker, honouring --dry-run.
+svc_restart(){ # $1 = name
+    if systemctl cat "$1.service" >/dev/null 2>&1; then run sudo systemctl restart "$1.service"
+    else run docker restart "$1"; fi
+}
 
 # Run a (mutating) command, honouring --dry-run. The dry-run notice goes to the
 # controlling terminal (/dev/tty) so a caller's `>/dev/null 2>&1` on the real

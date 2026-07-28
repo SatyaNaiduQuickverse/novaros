@@ -24,13 +24,22 @@ import sys
 import threading
 import time
 
-# (logical-name, script-path-in-container, extra-env)
+# Producer scripts live alongside this supervisor. Resolve them relative to this
+# file so the same code runs BOTH in the container (this file is /app/run_producers.py
+# → /app/*.py) AND natively (this file is .../tools/run_producers.py → tools/*.py).
+# No hardcoded /app path.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+# (logical-name, script-path, extra-env)
 PRODUCERS = [
-    ("rc-keeper", "/app/elrs_producer.py",         {"ELRS_PRODUCER_HZ": "10"}),
-    ("battery",   "/app/fc_battery_producer.py",    {}),
-    ("gps",       "/app/fc_gps_producer.py",        {}),
-    ("attitude",  "/app/fc_attitude_producer.py",   {}),
-    ("flightmode","/app/fc_flightmode_producer.py", {}),
+    # RC keeper rate comes from the container env (ELRS_PRODUCER_HZ in
+    # docker-compose.yml). No hardcoded override here, so compose is the
+    # single source of truth; elrs_producer.py defaults to 50 if unset.
+    ("rc-keeper", os.path.join(_HERE, "elrs_producer.py"),         {}),
+    ("battery",   os.path.join(_HERE, "fc_battery_producer.py"),    {}),
+    ("gps",       os.path.join(_HERE, "fc_gps_producer.py"),        {}),
+    ("attitude",  os.path.join(_HERE, "fc_attitude_producer.py"),   {}),
+    ("flightmode",os.path.join(_HERE, "fc_flightmode_producer.py"), {}),
 ]
 
 BACKOFF_INITIAL_S = 1.0

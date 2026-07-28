@@ -45,22 +45,32 @@ if [ -z "$ESP" ]; then
     warn "no Espressif ESP32 found on /dev/serial/by-id/ — skipping ELRS path"
     warn "  connect the ESP bridge and re-run, or set ESP_DEVICE=... manually"
 else
-    espname=$(basename "$ESP")
-    ok "detected ESP: $espname"
-    # Replace the device name (which embeds the per-ESP MAC) everywhere it
-    # appears. The /dev/serial/by-id/ prefix in each file is left intact.
-    pat='usb-Espressif_USB_JTAG_serial_debug_unit_[0-9A-Fa-f:]+-if00'
-    for f in "$ELRS_COMPOSE" "$ELRS_SERVICE"; do
-        if [ -f "$f" ] && grep -qE "$pat" "$f"; then
-            cur=$(grep -oE "$pat" "$f" | head -1)
-            if [ "$cur" = "$espname" ]; then
-                ok "$(basename "$f"): already set"
-            else
-                sed -i -E "s#$pat#$espname#g" "$f"
-                ok "$(basename "$f"): $cur → $espname"
-            fi
-        fi
-    done
+    ok "detected ESP: $(basename "$ESP")"
+    # Fleet-clean: the per-unit ESP path lives ONLY in host state
+    # (/etc/nova/unit.env), never in tracked source. We update it there and
+    # regenerate the native env + the gitignored compose .env from it. This
+    # replaces the old in-tree sed of docker-compose.yml + service.py (which
+    # left every drone with a dirty git tree). Both files now read the value via
+    # ${ELRS_SERIAL_DEVICE} / their env, defaulting to drone #1's device.
+    UNIT_ENV="/etc/nova/unit.env"; CHANGED=0
+    if [ -f "$UNIT_ENV" ] && grep -q '^NOVA_ESP_DEVICE=' "$UNIT_ENV"; then
+        cur=$(sed -n -E 's/^NOVA_ESP_DEVICE=(.*)$/\1/p' "$UNIT_ENV" | head -1)
+        if [ "$cur" != "$ESP" ]; then
+            sed -i -E "s#^NOVA_ESP_DEVICE=.*#NOVA_ESP_DEVICE=$ESP#" "$UNIT_ENV"
+            ok "unit.env: NOVA_ESP_DEVICE ${cur:-<blank>} → $ESP"; CHANGED=1
+        else ok "unit.env: NOVA_ESP_DEVICE already set"; fi
+    else
+        NOVA_ESP_DEVICE="$ESP" bash "$HERE/gen_unit_env.sh" >/dev/null 2>&1 \
+            && { ok "unit.env: created with NOVA_ESP_DEVICE=$ESP"; CHANGED=1; } \
+            || warn "could not write $UNIT_ENV (need sudo?)"
+    fi
+    # regenerate native + compose env from unit.env (cheap, idempotent)
+    bash "$HERE/gen_elrs_env.sh" >/dev/null 2>&1 && ok "regenerated elrs env from unit.env" \
+        || warn "gen_elrs_env failed"
+    # only restart native ELRS when the device actually changed (avoid needless blips)
+    if [ "$CHANGED" = 1 ] && systemctl is-active --quiet elrs-telemetry.service 2>/dev/null; then
+        systemctl restart elrs-telemetry.service 2>/dev/null && ok "restarted native elrs-telemetry (device changed)" || true
+    fi
 fi
 
 # ── 2. Front camera by-id ───────────────────────────────────────────────

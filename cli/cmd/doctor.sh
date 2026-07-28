@@ -43,7 +43,7 @@ record(){
 # ── containers (from registry) ────────────────────────────────────────────
 hdr "containers"
 for c in "${NOVA_PROD_CONTAINERS[@]}"; do
-  st=$(container_state "$c")
+  st=$(svc_state "$c")
   if [ "$st" = running ]; then record PASS "$c" "running"
   else record FAIL "$c" "state=$st" "docker start $c  (or: nova up)"; fi
 done
@@ -172,7 +172,7 @@ if [ "$DO_FIX" = 1 ]; then
   hdr "--fix (safe auto-repair)"
   # restart any down production container
   for c in "${NOVA_PROD_CONTAINERS[@]}"; do
-    [ "$(container_state "$c")" != running ] && { say "restarting $c"; run docker start "$c" >/dev/null 2>&1 || run make -C "$REPO" up >/dev/null 2>&1; }
+    [ "$(svc_state "$c")" != running ] && { say "restarting $c"; svc_restart "$c" >/dev/null 2>&1 || run make -C "$REPO" up >/dev/null 2>&1; }
   done
   # reconnect MAVROS if FC API was unresponsive
   [ "$(jget http://localhost:8080/telemetry "d['state']['connected']")" != True ] && { say "reconnecting MAVROS"; run curl -s -m 5 -X POST http://localhost:8080/system/reconnect_mavros >/dev/null 2>&1; }

@@ -17,7 +17,7 @@
 set -eu
 
 REPO_OWNER="SatyaNaiduQuickverse"
-REPO_NAME="Nova-robotics-drone-control-1"
+REPO_NAME="novaros"
 BRANCH="main"
 CLONE_DIR_NAME="novaros"
 

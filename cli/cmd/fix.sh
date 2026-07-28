@@ -43,12 +43,12 @@ case "$target" in
     if [ -n "$cfg" ] && [ "$cfg" != "$dev" ]; then
       warn "compose points at $cfg (drift) — re-applying config"
       run bash "$REPO/scripts/configure_hardware.sh"
-      run docker restart elrs-telemetry >/dev/null 2>&1
+      svc_restart elrs-telemetry >/dev/null 2>&1
     fi
     # daemon serial connected?
     if [ "$(jget http://localhost:5003/stats "d['serial_connected']")" != True ]; then
       warn "daemon serial down — restarting elrs-telemetry"
-      run docker restart elrs-telemetry >/dev/null 2>&1; sleep 3
+      svc_restart elrs-telemetry >/dev/null 2>&1; sleep 3
     fi
     [ "$(jget http://localhost:5003/stats "d['serial_connected']")" = True ] && { ok "ESP serial connected"; exit $NOVA_EX_OK; }
     err "ESP serial still down"; fix_hint "docker logs elrs-telemetry; replug ESP"; exit $NOVA_EX_FAIL
@@ -65,7 +65,7 @@ case "$target" in
       fix_hint "POWER-CYCLE the Tx now (into this live stream). Ground dn_to_pi should climb within ~7-10s. (physical — not auto)"
     else
       warn "RC keeper not feeding (bytes_out flat) — restarting producers first"
-      run docker restart elrs-producers >/dev/null 2>&1
+      svc_restart elrs-producers >/dev/null 2>&1
       fix_hint "then POWER-CYCLE the Tx into the stream (physical)"
     fi
     exit $NOVA_EX_OK
@@ -82,7 +82,7 @@ case "$target" in
   link)
     hdr "fix: ELRS link reset"
     warn "restarting RC keeper (elrs-producers) to re-establish the link"
-    run docker restart elrs-producers >/dev/null 2>&1
+    svc_restart elrs-producers >/dev/null 2>&1
     ok "RC keeper restarted — give the link ~7-10s to reacquire"
     fix_hint "if uplink LQ stays 0: ground not transmitting, or antenna fault (nova doctor)"
     exit $NOVA_EX_OK

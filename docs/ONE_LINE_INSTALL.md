@@ -10,10 +10,10 @@ hardware paths.
 
 ```bash
 # public repo (or once made public):
-curl -fsSL https://raw.githubusercontent.com/SatyaNaiduQuickverse/Nova-robotics-drone-control-1/main/bootstrap.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/SatyaNaiduQuickverse/novaros/main/bootstrap.sh | sudo bash
 
 # private repo (supply a token; it is used only for the clone, then scrubbed):
-curl -fsSL https://raw.githubusercontent.com/SatyaNaiduQuickverse/Nova-robotics-drone-control-1/main/bootstrap.sh | sudo GH_TOKEN=ghp_xxx bash
+curl -fsSL https://raw.githubusercontent.com/SatyaNaiduQuickverse/novaros/main/bootstrap.sh | sudo GH_TOKEN=ghp_xxx bash
 ```
 
 Pass flags through after `-s --`:

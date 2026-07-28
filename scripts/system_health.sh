@@ -23,7 +23,8 @@ DRONE_API="http://localhost:8080"          # drone-control (MAVROS + FastAPI)
 ELRS_API="http://localhost:5003"           # elrs-telemetry daemon
 TRANS_API="http://localhost:5004"          # drone-bridge translator debug
 WEB_API="http://localhost:5000"            # web-control dashboard
-TAILSCALE_IP="100.81.21.121"               # internet path (Tailscale)
+# internet path (Tailscale) — auto-detected per unit, override with TAILSCALE_IP=...
+TAILSCALE_IP="${TAILSCALE_IP:-$(tailscale ip -4 2>/dev/null | head -1)}"
 CONTAINERS=(drone-control drone-bridge elrs-telemetry elrs-producers web-control)
 # RF link-quality thresholds (uplink LQ %, ExpressLRS)
 LQ_WARN=60      # below this = WARN (margin getting thin)
