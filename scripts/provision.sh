@@ -73,6 +73,16 @@ bash "$HERE/configure_hardware.sh" || warn "hardware config had issues"
 # runs unchanged on every unit. Additive; nothing reads it until later phases.
 phase "3b/9  per-unit config (/etc/nova/unit.env)"
 bash "$HERE/gen_unit_env.sh" || warn "unit.env generation had issues"
+# per-unit module env files (drone_bridge BLE name; mongo secret) from unit.env
+bash "$HERE/gen_bridge_env.sh" || warn "bridge env generation had issues"
+bash "$HERE/gen_mongo_secret.sh" || warn "mongo secret generation had issues"
+
+# Unique hostname is OPT-IN (NOVA_SET_HOSTNAME=1) — it only touches a generic
+# 'raspberrypi' and must run before cert generation so SANs pick up the new name.
+if [ "${NOVA_SET_HOSTNAME:-0}" = 1 ]; then
+    phase "3c/9  unique hostname (opt-in)"
+    bash "$HERE/set_unit_hostname.sh" || warn "hostname step had issues"
+fi
 
 # ── 4. VTX boot config (optional) ──────────────────────────────────────────
 # Uses the standalone enable_vtx.sh (same script used to enable VTX later).

@@ -41,7 +41,10 @@ services:
       DRONE_POLL_HZ: "10"                       # /telemetry sample rate
       ELRS_POLL_HZ:  "5"                        # /link sample rate
       DEBUG_PORT:    "5004"
-      BLE_ADV_NAME:  "novadrone-pi"
+      # Per-unit BLE name from a gitignored .env (written from /etc/nova/unit.env
+      # NOVA_BLE_NAME by scripts/gen_bridge_env.sh). Default keeps the reference
+      # unit's paired identity; fresh units advertise a unique name (no collision).
+      BLE_ADV_NAME:  "${NOVA_BLE_NAME:-novadrone-pi}"
       BLE_MTU:       "247"
       # Override the 6-position CH7 mode table here if your radio has a
       # different convention. Comma-separated, exactly 6 entries.

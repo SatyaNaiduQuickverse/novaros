@@ -19,7 +19,17 @@
 # CRL/OCSP (durable path). Prefer short-lived per-device certs operationally.
 set -euo pipefail
 D=${DASH_DIR:-/etc/drone/dash}
-SANS=${DASH_SANS:-IP:100.81.21.121,IP:192.168.1.55,IP:192.168.50.10,IP:127.0.0.1,DNS:raspberrypi,DNS:novadrone-dashboard}
+# Auto-detect this unit's reachable addresses so fresh drones get correct SANs
+# without editing tracked source (was hardcoded to drone #1's IPs). Override the
+# whole list with DASH_SANS=... if needed.
+_auto_sans() {
+  local s="IP:127.0.0.1" ts locals host
+  ts=$(tailscale ip -4 2>/dev/null | head -1); [ -n "$ts" ] && s="$s,IP:$ts"
+  locals=$(hostname -I 2>/dev/null); for ip in $locals; do case "$ip" in *.*) s="$s,IP:$ip";; esac; done
+  host=$(hostname 2>/dev/null || echo raspberrypi); s="$s,DNS:$host,DNS:novadrone-dashboard"
+  printf '%s' "$s"
+}
+SANS=${DASH_SANS:-$(_auto_sans)}
 
 init_ca_server() {
   mkdir -p "$D"; cd "$D"; umask 077
