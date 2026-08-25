@@ -86,13 +86,13 @@ preflight(){
     return $bad
 }
 
-link_ok(){ # returns 0 if serial up + tx flowing
+link_ok(){ # [DOWNLINK REMOVED] uplink-only: serial up + reader receiving (bytes_in moving)
     local a b
-    a=$(curl -s -m3 http://127.0.0.1:5003/stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("bytes_out",0))' 2>/dev/null || echo 0)
+    a=$(curl -s -m3 http://127.0.0.1:5003/stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("bytes_in",0))' 2>/dev/null || echo 0)
     sleep 3
-    b=$(curl -s -m3 http://127.0.0.1:5003/stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("bytes_out",0))' 2>/dev/null || echo 0)
+    b=$(curl -s -m3 http://127.0.0.1:5003/stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("bytes_in",0))' 2>/dev/null || echo 0)
     local ser; ser=$(curl -s -m3 http://127.0.0.1:5003/stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("serial_connected"))' 2>/dev/null || echo None)
-    echo "  serial=$ser  bytes_out Δ=$((b-a))/3s"
+    echo "  serial=$ser  bytes_in Δ=$((b-a))/3s (uplink reader)"
     [ "$ser" = "True" ] && [ "$((b-a))" -gt 0 ]
 }
 
@@ -114,10 +114,9 @@ setup)
     preflight || { err "preflight failed"; exit 1; }
     write_units
     systemctl enable --now elrs-telemetry.service
-    sleep 4
-    systemctl enable --now elrs-producers.service
+    # [DOWNLINK REMOVED 2026-07-29] uplink-only — elrs-producers (downlink Tx feed) NOT enabled
     step "validating"
-    if link_ok; then ok "native ELRS active + link healthy"
+    if link_ok; then ok "native ELRS active + uplink reader healthy"
     else warn "native ELRS started; link not confirmed (ok if ESP/ground not present yet)"; fi
     ;;
 install)
@@ -135,10 +134,9 @@ cutover)
     ( cd "$ELRS_DIR" && docker compose down ) || { err "docker compose down failed"; exit 1; }
     sleep 2
     systemctl enable --now elrs-telemetry.service
-    sleep 4
-    systemctl enable --now elrs-producers.service
+    # [DOWNLINK REMOVED 2026-07-29] uplink-only — elrs-producers NOT enabled
     step "validating native link"
-    if link_ok; then ok "NATIVE ELRS LINK UP (serial connected, downlink flowing)"
+    if link_ok; then ok "NATIVE ELRS LINK UP (serial connected, uplink reader alive)"
     else err "native link NOT healthy — consider: sudo $0 rollback"; exit 2; fi
     ;;
 rollback)

@@ -603,7 +603,17 @@ def _enqueued_response(frame: bytes):
     return jsonify(enqueued=True, bytes=len(frame), hex=frame.hex()), 202
 
 
-@app.route("/telemetry/battery", methods=["POST"])
+# =====================================================================
+# [DOWNLINK REMOVED 2026-07-29] Uplink-only architecture. The 5 downlink
+# telemetry ingestion routes below are DISABLED — their @app.route decorators
+# are commented, so POST /telemetry/* returns 404. The function bodies are
+# left in place (unreachable) for easy reversal. The producers that fed these
+# (elrs-producers.service) are disabled, and the CHAN_TX writer is not started.
+# The uplink RX path (_reader_loop / CHAN_RX / /channels / /ws/channels) is
+# untouched. To restore downlink: un-comment these 5 decorators + the writer
+# thread in main() + re-enable elrs-producers.service.
+# =====================================================================
+# @app.route("/telemetry/battery", methods=["POST"])
 def tx_battery():
     _require_token()
     data = request.get_json(force=True, silent=True) or {}
@@ -623,7 +633,7 @@ def tx_battery():
     return _enqueued_response(frame)
 
 
-@app.route("/telemetry/flight_mode", methods=["POST"])
+# [DOWNLINK REMOVED 2026-07-29] @app.route("/telemetry/flight_mode", methods=["POST"])
 def tx_flight_mode():
     _require_token()
     data = request.get_json(force=True, silent=True) or {}
@@ -637,7 +647,7 @@ def tx_flight_mode():
     return _enqueued_response(frame)
 
 
-@app.route("/telemetry/gps", methods=["POST"])
+# [DOWNLINK REMOVED 2026-07-29] @app.route("/telemetry/gps", methods=["POST"])
 def tx_gps():
     _require_token()
     data = request.get_json(force=True, silent=True) or {}
@@ -672,7 +682,7 @@ def tx_gps():
     return _enqueued_response(frame)
 
 
-@app.route("/telemetry/attitude", methods=["POST"])
+# [DOWNLINK REMOVED 2026-07-29] @app.route("/telemetry/attitude", methods=["POST"])
 def tx_attitude():
     _require_token()
     data = request.get_json(force=True, silent=True) or {}
@@ -696,7 +706,7 @@ def tx_attitude():
     return _enqueued_response(frame)
 
 
-@app.route("/telemetry/raw", methods=["POST"])
+# [DOWNLINK REMOVED 2026-07-29] @app.route("/telemetry/raw", methods=["POST"])
 def tx_raw():
     """Escape hatch — accepts a complete CRSF frame as hex. Validates only
     the bare minimum (sync byte + length sanity) so callers can craft
@@ -724,7 +734,12 @@ def tx_raw():
 
 def main():
     threading.Thread(target=_reader_loop, daemon=True, name="reader").start()
-    threading.Thread(target=_writer_loop, daemon=True, name="writer").start()
+    # [DOWNLINK REMOVED 2026-07-29] Uplink-only architecture — the downlink Tx
+    # (mux CHAN_TX) is removed. The writer loop is NOT started, so nothing is
+    # ever transmitted drone->ground. The reader/uplink path above is unchanged.
+    # To restore downlink: un-comment the line below, re-enable the 5
+    # /telemetry/* routes, and re-enable elrs-producers.service.
+    # threading.Thread(target=_writer_loop, daemon=True, name="writer").start()
     ble_server.start(state, log)
     log.info("starting HTTP on %s:%d (token_auth=%s, tx_rate=%.1fHz)",
              HTTP_BIND, HTTP_PORT, bool(API_TOKEN), TX_RATE_HZ)

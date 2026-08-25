@@ -19,24 +19,22 @@ mkdir -p "$(dirname "$LOG")" 2>/dev/null
 up(){ awk '{print $1}' /proc/uptime; }
 get(){ curl -s -m1 "http://127.0.0.1:5003/$1" 2>/dev/null; }
 
-t_serial=""; t_dn=""; t_up=""; prev_bo=""
+# [DOWNLINK REMOVED 2026-07-29] uplink-only — no downlink_up milestone any more.
+t_serial=""; t_up=""
 while :; do
     now=$(up)
-    # one curl + one python for serial AND bytes_out (fast, reliable)
-    read -r serial bo <<<"$(get stats | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d.get("serial_connected"), d.get("bytes_out",0))' 2>/dev/null)"
+    serial=$(get stats | python3 -c 'import sys,json;print(json.load(sys.stdin).get("serial_connected"))' 2>/dev/null)
     # uplink lock only matters once serial is up (and needs the ground TX on)
     lq=0
     [ -n "$t_serial" ] && lq=$(get link | python3 -c 'import sys,json;print(json.load(sys.stdin).get("link",{}).get("uplink_lq",0) or 0)' 2>/dev/null)
 
     [ -z "$t_serial" ] && [ "$serial" = "True" ] && t_serial="$now"
-    if [ -z "$t_dn" ] && [ -n "$prev_bo" ] && [ -n "$bo" ] && [ "$bo" -gt "$prev_bo" ] 2>/dev/null; then t_dn="$now"; fi
     [ -z "$t_up" ] && [ -n "$lq" ] && [ "$lq" -gt 0 ] 2>/dev/null && t_up="$now"
-    prev_bo="$bo"
 
-    # done: downlink up + (uplink locked OR 30 s grace after downlink elapsed)
-    if [ -n "$t_dn" ]; then
+    # done: serial up + (uplink locked OR grace elapsed after serial-up)
+    if [ -n "$t_serial" ]; then
         [ -n "$t_up" ] && break
-        g=$(awk -v a="$now" -v b="$t_dn" -v gr="${BOOT_LINK_UPLINK_GRACE:-30}" 'BEGIN{print (a>b+gr)?1:0}')
+        g=$(awk -v a="$now" -v b="$t_serial" -v gr="${BOOT_LINK_UPLINK_GRACE:-30}" 'BEGIN{print (a>b+gr)?1:0}')
         [ "$g" = 1 ] && break
     fi
     o=$(awk -v a="$now" -v b="$DEADLINE" 'BEGIN{print (a>b)?1:0}')
@@ -45,8 +43,8 @@ while :; do
 done
 
 stamp=$(date -u +%FT%TZ 2>/dev/null || echo NA)
-line=$(printf 'BOOTLINK utc=%s serial_up=%ss downlink_up=%ss uplink_lock=%s' \
-    "$stamp" "${t_serial:-NA}" "${t_dn:-NA}" "${t_up:+${t_up}s}")
+line=$(printf 'BOOTLINK utc=%s serial_up=%ss uplink_lock=%s' \
+    "$stamp" "${t_serial:-NA}" "${t_up:+${t_up}s}")
 [ -z "$t_up" ] && line="$line NOLINK(ground off?)"
 printf '%s\n' "$line" >> "$LOG"
 logger -t nova-boot-link "$line" 2>/dev/null || true

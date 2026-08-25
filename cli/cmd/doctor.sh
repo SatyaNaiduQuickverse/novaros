@@ -70,7 +70,7 @@ if [ "$conn" = True ]; then
 elif [ -z "$conn" ]; then record FAIL "FC/MAVROS" "drone-control API not responding" "nova fix mavros  (POST /system/reconnect_mavros)"
 else record FAIL "FC/MAVROS" "not connected to FC" "check FC on USB; nova fix mavros"; fi
 
-# ── ELRS uplink + downlink ─────────────────────────────────────────────────
+# ── ELRS uplink (downlink removed 2026-07-29 — uplink-only architecture) ────
 hdr "ELRS link"
 serial=$(jget "http://localhost:5003/state" "d['serial_connected']")
 if [ "$serial" = True ]; then
@@ -83,11 +83,12 @@ if [ "$serial" = True ]; then
     elif [ "$lq" -lt 60 ]; then record WARN "uplink RF" "LQ=$lq% rssi=$rssi (thin margin)" "improve antenna seating / reduce range"
     else record PASS "uplink RF" "LQ=$lq% rssi=$rssi"; fi
   else record WARN "uplink RF" "no link-stats (ground not transmitting?)" "have ground TX; nova fix link"; fi
-  # downlink feed climbing?
-  b1=$(jget "http://localhost:5003/stats" "d['bytes_out']"); sleep 2
-  b2=$(jget "http://localhost:5003/stats" "d['bytes_out']")
-  if [ -n "$b1" ] && [ -n "$b2" ] && [ "$b2" -gt "$b1" ]; then record PASS "downlink feed" "Tx fed (bytes_out $b1→$b2)"
-  else record WARN "downlink feed" "bytes_out flat ($b2)" "RC keeper down? docker restart elrs-producers"; fi
+  # [DOWNLINK REMOVED 2026-07-29] uplink-only — no downlink Tx feed. Confirm the
+  # reader is alive instead (bytes_in moving = receiving from the ESP).
+  i1=$(jget "http://localhost:5003/stats" "d['bytes_in']"); sleep 2
+  i2=$(jget "http://localhost:5003/stats" "d['bytes_in']")
+  if [ -n "$i1" ] && [ -n "$i2" ] && [ "$i2" -gt "$i1" ]; then record PASS "uplink reader" "receiving (bytes_in $i1→$i2)"
+  else record WARN "uplink reader" "bytes_in flat ($i2)" "ESP not streaming? nova fix esp"; fi
 else record FAIL "ELRS bridge" "ESP serial not connected" "nova fix esp; check ESP on USB / powered hub"; fi
 
 # ── translator ─────────────────────────────────────────────────────────────

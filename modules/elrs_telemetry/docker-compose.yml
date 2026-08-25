@@ -42,6 +42,12 @@ services:
     restart: unless-stopped
 
   elrs-producers:
+    # [DOWNLINK REMOVED 2026-07-29] Uplink-only architecture. This sidecar is the
+    # downlink Tx feed (RC keeper + 4 FC-sourced producers). It is gated behind a
+    # compose profile so `docker compose up` does NOT start it. To restore
+    # downlink: `docker compose --profile downlink up -d` and re-enable the
+    # /telemetry/* routes + writer thread in service.py.
+    profiles: ["downlink"]
     # Sidecar that runs the 5 telemetry producers (RC keeper + 4 FC-sourced)
     # under an inner supervisor. Replaces the nohup-from-shell pattern that
     # didn't survive Pi reboots. Inner supervisor restarts individual

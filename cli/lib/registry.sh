@@ -13,7 +13,8 @@
 NOVA_SERVICES=(
   "drone-control|drone-control|8080|/telemetry|docker restart drone-control"
   "elrs|elrs-telemetry|5003|/stats|docker restart elrs-telemetry"
-  "producers|elrs-producers|-|-|docker restart elrs-producers"
+  # [DOWNLINK REMOVED 2026-07-29] elrs-producers (downlink Tx feed) removed — uplink-only.
+  # "producers|elrs-producers|-|-|docker restart elrs-producers"
   "translator|drone-bridge|5004|/healthz|docker restart drone-bridge"
   "web|web-control|5000|/|docker restart web-control"
   "vision|vision-detect|8081|/state|make up-with-vision"
@@ -21,7 +22,8 @@ NOVA_SERVICES=(
 )
 
 # Production services that 'make up' starts (vision is opt-in, mongo via root compose).
-NOVA_PROD_CONTAINERS=(drone-control elrs-telemetry elrs-producers drone-bridge web-control novaros-mongodb)
+# [DOWNLINK REMOVED 2026-07-29] elrs-producers dropped (uplink-only). elrs-telemetry is native systemd.
+NOVA_PROD_CONTAINERS=(drone-control elrs-telemetry drone-bridge web-control novaros-mongodb)
 
 # Opt-in services — down is NORMAL, not a failure (started on demand).
 #   vision: thermal-heavy, started with 'make up-with-vision'.
