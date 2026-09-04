@@ -34,6 +34,16 @@ services:
       # VTX path without the Pixhawk plugged in. Set back to "1" (or
       # remove this line) for production / actual flight.
       - MAVROS_REQUIRED=1
+      # Remote-control reachability (single-unit decision, 2026-09-01): bind the
+      # control API on all interfaces so the operator app reaches it over
+      # Tailscale (WireGuard-authenticated tailnet). Internal consumers (bridge
+      # pump-drone, web-control proxy, vision-detect, mTLS terminator) keep using
+      # 127.0.0.1 — 0.0.0.0 includes loopback, so they are unaffected.
+      # NOTE: this also exposes :8080 on whatever LAN/WiFi the drone joins.
+      # To lock it to the tailnet only, front it with the mTLS terminator (:8443)
+      # or a firewall rule limiting :8080 to lo + tailscale0. Revert to loopback:
+      # set DRONE_API_BIND=127.0.0.1 (the code default).
+      - DRONE_API_BIND=0.0.0.0
     command: ["bash", "/entrypoint.sh"]
     stop_grace_period: 10s
     restart: unless-stopped

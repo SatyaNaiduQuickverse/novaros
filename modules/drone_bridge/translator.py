@@ -321,8 +321,14 @@ class EdgeEventHandler:
         if state.last_ch5_armed is not None and ch5_armed != state.last_ch5_armed:
             if ch5_armed:
                 state.events_arm += 1
-                asyncio.create_task(self._post("/control/arm",
-                                               label="arm (CH5↑)"))
+                # Radio-mode fix: arm, THEN enable virtual_tx (see
+                # _arm_then_enable). /control/arm alone leaves vtx disabled when
+                # a physical RC (handheld) is present, so the forwarded sticks
+                # would be dropped; /control/enable after arming hands RC1-4 to
+                # the ground-station sticks. Enabling vtx BEFORE arming fails the
+                # FC's 'throttle too high' check (vtx idle = 1100µs), so the
+                # order must be arm→enable — matching the internet/fibre path.
+                asyncio.create_task(self._arm_then_enable())
             else:
                 state.events_disarm += 1
                 asyncio.create_task(self._post("/control/disarm",
@@ -363,6 +369,23 @@ class EdgeEventHandler:
 
         # CH8 (button_code | box_valid | source_code) and CH9-CH12 (box
         # coords) are handled by vision_lock — see the fanout in `run()`.
+
+    async def _arm_then_enable(self) -> None:
+        """Radio-mode arm sequence: ARM FIRST, then enable virtual_tx.
+
+        Order matters and must be arm→enable (not enable→arm):
+          * /control/arm, with vtx still disabled and the handheld RC present,
+            arms the FC using the HANDHELD's throttle — which is at minimum —
+            so the FC's 'throttle too high' arm check passes.
+          * /control/enable then turns on vtx so the ground-station sticks
+            take over RC1-4 for flight.
+        Enabling vtx BEFORE arming fails: vtx's idle throttle (1100 µs =
+        MOT_SPIN_ARM) reads as ~11% throttle, which the FC rejects with
+        'Arm: Throttle too high'. Internet/Fibre already arm-then-enable;
+        this matches them. (Requires the handheld throttle to be down at the
+        moment of arm — it is the FC's RC source until vtx takes over.)"""
+        await self._post("/control/arm", label="arm (CH5↑)")
+        await self._post("/control/enable", label="enable vtx (CH5↑)")
 
     async def _post(self, path: str,
                     json_body: Optional[dict] = None,

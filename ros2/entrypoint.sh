@@ -40,6 +40,11 @@ for _ in $(seq 1 15); do
         /dev/serial/by-id/usb-CubePilot_CubeOrange+*-if00
         /dev/serial/by-id/usb-ArduPilot_Pixhawk1*-if00
         /dev/serial/by-id/usb-ArduPilot_MicoAir743v2*-if00
+        # Fleet catch-all: any ArduPilot/CubePilot board (Crossflight, etc.).
+        # ESP (usb-Espressif_*) and SIM7600 (usb-SimTech_*) never match these,
+        # so this is safe against grabbing a non-FC serial device.
+        /dev/serial/by-id/usb-ArduPilot_*-if00
+        /dev/serial/by-id/usb-CubePilot_*-if00
     )
     if [ ${#matches[@]} -gt 0 ]; then
         FC_DEV="${matches[0]}"
@@ -67,11 +72,52 @@ echo "[entrypoint] starting api_gateway (mavros pid=$MAVROS_PID)"
 python3 /ros2_ws/src/drone_control/drone_control/api_gateway.py &
 API_PID=$!
 
-# Forward SIGTERM/SIGINT (e.g. from `docker stop`) to both children so the
-# container shuts down promptly instead of waiting for the grace timeout.
-trap 'echo "[entrypoint] forwarding shutdown"; kill -TERM "$MAVROS_PID" "$API_PID" 2>/dev/null' TERM INT
+# --- FC-link watchdog (field auto-recovery) ----------------------------------
+# The startup FC scan above runs ONCE. In the field the operator has no shell:
+# they may power on before/after the FC, attach a DIFFERENT ArduPilot board, or
+# hit a USB re-enumeration (vibration/glitch) — and MAVROS does not reliably
+# reopen the port after the device path changes. Any of those can otherwise
+# leave the link stuck (API up, FC disconnected) with no way back but a manual
+# restart. This watchdog recycles the container (via `restart: unless-stopped`)
+# after a SUSTAINED MAVROS disconnect, so a fresh scan re-selects and reopens
+# whatever ArduPilot board is present — no shell needed.
+#
+# Thresholds sit far above a normal in-flight FC reboot (~20s, used by
+# calibration/reboot_fc) so those are never interrupted. Recycling only
+# re-establishes the Pi<->FC software link; it never commands the vehicle, so
+# it is safe even mid-flight (the FC flies on its own failsafe regardless).
+FC_WD_GRACE="${FC_WATCHDOG_GRACE:-60}"      # s to let the initial link settle
+FC_WD_DISC="${FC_WATCHDOG_DISCONNECT:-90}"  # s of continuous disconnect -> recycle
+fc_connected() {
+    # api_gateway mirrors /mavros/state (1 Hz, authoritative). Exit 0 = linked.
+    python3 -c "import urllib.request,json,sys; d=json.load(urllib.request.urlopen('http://127.0.0.1:8080/telemetry',timeout=2)); sys.exit(0 if d.get('state',{}).get('connected') else 1)" 2>/dev/null
+}
+(
+    sleep "$FC_WD_GRACE"
+    disc_since=0
+    while kill -0 "$MAVROS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
+        if fc_connected; then
+            disc_since=0
+        else
+            now=$(date +%s)
+            [ "$disc_since" -eq 0 ] && disc_since="$now"
+            if [ $(( now - disc_since )) -ge "$FC_WD_DISC" ]; then
+                echo "[entrypoint] WATCHDOG: MAVROS disconnected >= ${FC_WD_DISC}s — recycling to re-scan/reopen the FC" >&2
+                kill "$MAVROS_PID" "$API_PID" 2>/dev/null
+                exit 0
+            fi
+        fi
+        sleep 10
+    done
+) &
+WATCHDOG_PID=$!
+echo "[entrypoint] FC watchdog armed (grace=${FC_WD_GRACE}s disconnect=${FC_WD_DISC}s pid=$WATCHDOG_PID)"
 
-echo "[entrypoint] supervising (mavros=$MAVROS_PID api=$API_PID)"
+# Forward SIGTERM/SIGINT (e.g. from `docker stop`) to all children so the
+# container shuts down promptly instead of waiting for the grace timeout.
+trap 'echo "[entrypoint] forwarding shutdown"; kill -TERM "$MAVROS_PID" "$API_PID" "$WATCHDOG_PID" 2>/dev/null' TERM INT
+
+echo "[entrypoint] supervising (mavros=$MAVROS_PID api=$API_PID watchdog=$WATCHDOG_PID)"
 
 # Block until either child terminates.
 wait -n "$MAVROS_PID" "$API_PID"
@@ -86,8 +132,8 @@ else
 fi
 echo "[entrypoint] $DEAD exited (code=$EXIT_CODE) — tearing down peer"
 
-kill "$MAVROS_PID" "$API_PID" 2>/dev/null || true
+kill "$MAVROS_PID" "$API_PID" "$WATCHDOG_PID" 2>/dev/null || true
 sleep 1
-kill -9 "$MAVROS_PID" "$API_PID" 2>/dev/null || true
+kill -9 "$MAVROS_PID" "$API_PID" "$WATCHDOG_PID" 2>/dev/null || true
 
 exit "$EXIT_CODE"
